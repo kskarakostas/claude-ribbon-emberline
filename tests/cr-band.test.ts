@@ -25,12 +25,10 @@ const WARM_IDLE = 18 * 60 // warm: the card starts folded
 const COLD_IDLE = (3 * 24 + 9) * 3600 // cold: the card starts open
 const LEDGER = '/home/k/.claude/skills/cr-park/scripts/ledger.py'
 const ROOT = '/work'
-const LOCAL = 'local_0a1b2c3d-1111-2222-3333-444455556666'
 const RIBBON = {
   parked: null,
   mine: { note: 2, handoff: 1, relay: [{ park_id: 'r1', title: 'ask', reply: 'accept' }] },
   due: 3,
-  control_room: LOCAL,
 }
 const STATUS = '2 notes | 1 handoff | relay accepted'
 const CR_TEXT = /Control Room|CR \d+ due/
@@ -114,7 +112,7 @@ test('ribbon answering: status line and badge in the side column on desktop', as
 })
 
 test('desktop: nothing open draws no line, the badge still shows', async ($, on) => {
-  await start($, on, { answer: ok({ ...RIBBON, mine: { note: 0, handoff: 0, relay: [] }, control_room: null }) })
+  await start($, on, { answer: ok({ ...RIBBON, mine: { note: 0, handoff: 0, relay: [] } }) })
   const band = await mount($, 'desktop')
   expect(await band.find({ text: 'Control Room' })).toBeDefined()
   expect((await band.find({ key: 'cr-due' }))?.text).toBe('CR 3 due')
@@ -325,6 +323,23 @@ test('Fire mode adds wake_mode and fire_message', async ($, on) => {
   expect(payload).toEqual(parkPayload({ ...EMPTY_FIELDS, ...MARIA, mode: 'fire' }, wakeOf('Tue 09:00')))
   expect(payload.wake_mode).toBe('fire')
   expect(payload.fire_message).toBe('The wake time you set when parking has come.')
+  await band.unmount()
+})
+
+test('Fire mode with an empty When refuses with a toast, no ledger call, form and fields kept', async ($, on) => {
+  // Without a time the ledger gives the review default, which folds to review_due: the pane auto-fires only due.
+  const { runs, toasts, clock } = await start($, on, { ledger: () => ok({ ...PARK_ITEM, wake_mode: 'fire' }) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, { who: 'Maria', what: 'the CSV' })
+  await band.select({ key: 'cr-f-mode', value: 'fire' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(writes(runs).length).toBe(0)
+  expect(toasts.at(-1)).toBe('Not saved: Fire needs a When')
+  expect(await band.find({ key: 'cr-form' })).toBeDefined()
+  expect((await band.find({ key: 'cr-f-who' }))?.text).toBe('Maria')
+  expect((await band.find({ key: 'cr-f-what' }))?.text).toBe('the CSV')
   await band.unmount()
 })
 
@@ -616,6 +631,33 @@ test('a rejected queue reopens the form with its text and a toast', async ($, on
   expect((await band.find({ key: 'cr-f-title' }))?.text).toBe('Hand off to a new session')
   expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('finish the CSV export')
   expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('Tue 09:00')
+  await band.unmount()
+})
+
+test('a rejected queue after a Note was saved meanwhile reopens the form with the text sent', async ($, on) => {
+  const { gate, release } = held()
+  serve(on, 'cr-handoff', async down => {
+    await gate
+    return down()
+  })
+  const { toasts, clock } = await start($, on, { ledger: () => ok(NOTE_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-handoff' })
+  await fill(band, HANDOFF)
+  await band.press({ key: 'cr-save' })
+  // A Note saved while the Handoff waits clears the stored fields.
+  await band.press({ key: 'cr-note' })
+  await fill(band, { text: 'Send Maria the CSV', close: 'Maria has it' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  release()
+  await clock.settle()
+  expect(toasts.at(-1)).toMatch(/^Not sent: \S/)
+  expect((await band.find({ key: 'cr-f-title' }))?.text).toBe('Hand off to a new session')
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('finish the CSV export')
+  expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('Tue 09:00')
+  expect((await band.find({ key: 'cr-f-folder' }))?.text).toBe(ROOT)
   await band.unmount()
 })
 

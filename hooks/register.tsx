@@ -68,34 +68,36 @@ const version = atom({ plugin: 'emberline', key: 'version' } as const, null as s
 
 /** This session's Control Room state, as the ledger's `ribbon` last answered; null hides the group. */
 const crView = atom({ plugin: 'emberline', key: 'crView' } as const, null as CrView | null)
-/** The ledger's path, set from HOME at the session's start; empty while HOME is unknown. */
-let crLedger = ''
+/**
+ * The Control Room state kept outside the atoms, one per `register`: the ledger's path, set from HOME at
+ * the session's start (empty while HOME is unknown), and whether a save or Unpark is running, so a second
+ * press does nothing: one press, one ledger run. Lost on reload.
+ */
+type CrState = { ledger: string; isBusy: boolean }
 
 /**
  * Asks the Control Room ledger for this session's state. Null when the ledger is not there, the run
  * fails or rejects (an older ledger exits 2 on `ribbon`), or the answer is not a view. Never awaited where
  * a session's start or a drawing waits: one run takes about half a second.
  */
-const refreshCr = async ($: EngineInterface): Promise<void> => {
+const refreshCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
   const view = await (async () => {
-    if (crLedger === '' || !(await $.fs.exists(crLedger))) return null
-    const r = await runLedger($, ['ribbon'])
+    if (cr.ledger === '' || !(await $.fs.exists(cr.ledger))) return null
+    const r = await runLedger($, cr, ['ribbon'])
     return r.exitCode === 0 ? toCrView(r.stdout) : null
   })().catch(() => null)
   await update($, crView, () => view)
 }
 
 /** One ledger run, by argument vector (no shell, so a payload needs no quoting). Rejects as `$.process.run` does. */
-const runLedger = async ($: EngineInterface, args: string[]) =>
+const runLedger = async ($: EngineInterface, cr: CrState, args: string[]) =>
   // The ledger knows the calling session only by this variable; `$.session.id()` is the transcript file's name, read on each call.
-  $.process.run(['python3', crLedger, ...args], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
+  $.process.run(['python3', cr.ledger, ...args], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
 
 /** Which Control Room form is open under the card; one at a time. */
 const crForm = atom({ plugin: 'emberline', key: 'crForm' } as const, null as CrForm | null)
 /** What the forms hold, kept on each change so a failed save or a redraw keeps the text. */
 const crFields = atom({ plugin: 'emberline', key: 'crFields' } as const, EMPTY_FIELDS)
-/** A save or Unpark is running, so a second press does nothing: one press, one ledger run. */
-let crBusy = false
 /** The fields typed into an Input, Mode aside (a Select). */
 type CrTextField = Exclude<keyof CrFields, 'mode'>
 
@@ -108,9 +110,9 @@ const closeCrForm = async ($: EngineInterface): Promise<void> => {
 }
 
 /** A ledger run's outcome, a rejection (a timeout) included as an error. */
-const ledgerCall = async ($: EngineInterface, args: string[]): Promise<{ item: Record<string, unknown> } | { error: string }> => {
+const ledgerCall = async ($: EngineInterface, cr: CrState, args: string[]): Promise<{ item: Record<string, unknown> } | { error: string }> => {
   try {
-    return ledgerOutcome(await runLedger($, args))
+    return ledgerOutcome(await runLedger($, cr, args))
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) }
   }
@@ -138,14 +140,19 @@ const sameFields = (a: CrFields, b: CrFields): boolean => (Object.keys(a) as (ke
  * Runs `/cr-handoff` or `/cr-park` as if typed. It may resolve only after a whole running turn, so the
  * form closed at the press and its fields stayed stored. A success clears them, unless they were changed
  * since (another form typed into meanwhile); a rejection opens the form again, unless another is open,
- * and says why.
+ * with the text sent when a save meanwhile cleared the fields, and says why.
  */
 const queueTurn = async ($: EngineInterface, form: CrForm, sent: CrFields, run: { command: string; args: string }): Promise<void> => {
   try {
     await $.command.run(run)
     await update($, crFields, f => (sameFields(f, sent) ? { ...EMPTY_FIELDS } : f))
   } catch (err) {
-    await update($, crForm, open => open ?? form)
+    let reopens = false
+    await update($, crForm, open => {
+      reopens = open === null
+      return open ?? form
+    })
+    if (reopens) await update($, crFields, f => (sameFields(f, EMPTY_FIELDS) ? { ...sent } : f))
     $.ui.toast(`Not sent: ${err instanceof Error ? err.message : String(err)}`)
   }
 }
@@ -156,9 +163,9 @@ const queueTurn = async ($: EngineInterface, form: CrForm, sent: CrFields, run: 
  * the form keeps everything. Handoff and a fresh Park run their skill as a session turn (`queueTurn`).
  * A missing field or a When it cannot read refuses before any run.
  */
-const saveCr = async ($: EngineInterface): Promise<void> => {
-  if (crBusy) return
-  crBusy = true
+const saveCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
+  if (cr.isBusy) return
+  cr.isBusy = true
   try {
     const form = await read($, crForm)
     if (form === null) return
@@ -169,6 +176,8 @@ const saveCr = async ($: EngineInterface): Promise<void> => {
     if (missing !== null) return $.ui.toast(`Not saved: ${missing} is required`)
     const when = parseWhen(f.when, await $.clock.now())
     if ('error' in when) return $.ui.toast(`Not saved: ${when.error}`)
+    // Without a time the ledger sets its review reminder, which comes up as review_due: the pane fires only a due park.
+    if (form === 'park' && f.mode === 'fire' && when.wakeAt === null) return $.ui.toast('Not saved: Fire needs a When')
     // Mode stays in the fields across forms, so it counts only for Park.
     if (form === 'handoff' || (form === 'park' && f.mode === 'fresh')) {
       const run = form === 'handoff' ? { command: 'cr-handoff', args: handoffArgs(f, await $.session.root().catch(() => '')) } : { command: 'cr-park', args: freshParkArgs(f) }
@@ -179,26 +188,26 @@ const saveCr = async ($: EngineInterface): Promise<void> => {
       return
     }
     const payload = form === 'park' ? ['park', '--json', JSON.stringify(parkPayload(f, when.wakeAt))] : ['add', '--json', JSON.stringify(notePayload(f, when.wakeAt))]
-    const outcome = await ledgerCall($, payload)
+    const outcome = await ledgerCall($, cr, payload)
     if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
     await closeCrForm($)
     $.ui.toast(savedText(form, outcome.item))
-    await refreshCr($)
+    await refreshCr($, cr)
   } finally {
-    crBusy = false
+    cr.isBusy = false
   }
 }
 
 /** Ends this session's park through `ledger.py done`, then reads the view again, also when the view was stale. */
-const unparkCr = async ($: EngineInterface): Promise<void> => {
-  if (crBusy) return
-  crBusy = true
+const unparkCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
+  if (cr.isBusy) return
+  cr.isBusy = true
   try {
-    const outcome = await ledgerCall($, ['done'])
+    const outcome = await ledgerCall($, cr, ['done'])
     $.ui.toast('error' in outcome ? `Not saved: ${outcome.error}` : `Unparked ${typeof outcome.item.park_id === 'string' ? outcome.item.park_id : ''}`.trimEnd())
-    await refreshCr($)
+    await refreshCr($, cr)
   } finally {
-    crBusy = false
+    cr.isBusy = false
   }
 }
 
@@ -837,6 +846,7 @@ export const register: Register = (on, options) => {
   // The module variable resets on reload, which at worst lets one warning through mid-turn.
   let inTurn = false
   const guard: PingGuard = { isPinging: false }
+  const crState: CrState = { ledger: '', isBusy: false }
   let toolSeq = 0
   // Whether the app has sent a stop list this session. Where an organization withholds the stop hooks,
   // nothing would end a live background entry, so it ends with the turn. Reset on reload, which at worst
@@ -869,10 +879,10 @@ export const register: Register = (on, options) => {
     // Not awaited: a file hook that stalls must not hold up the session's start. Without it the card shows no version.
     void noteVersion($).catch(() => null)
     const home = await $.env.get('HOME').catch(() => undefined)
-    crLedger = home ? `${home}${CR_LEDGER_REL}` : ''
+    crState.ledger = home ? `${home}${CR_LEDGER_REL}` : ''
     // Not awaited either: the ledger takes about half a second. Then every 5 minutes, as the Control Room pane reads.
-    void refreshCr($).catch(() => null)
-    $.clock.every(CR_REFRESH_MS, () => refreshCr($).catch(() => null))
+    void refreshCr($, crState).catch(() => null)
+    $.clock.every(CR_REFRESH_MS, () => refreshCr($, crState).catch(() => null))
     return next(e)
   })
 
@@ -1069,7 +1079,7 @@ export const register: Register = (on, options) => {
       await update($, agents, list => list.map(a => (a.id === e.agentId ? { ...a, status, endedAt: at } : a)))
       return r
     }
-    void refreshCr($).catch(() => null)
+    void refreshCr($, crState).catch(() => null)
     // The list outlives the turn, as the app's does: a turn woken by an agent sends only
     // progress. wrap_up ticks it done, a new list replaces it, /clear drops it, and so
     // does a prompt typed while nothing runs (endIdleList).
@@ -1579,7 +1589,7 @@ export const register: Register = (on, options) => {
       const crButtons = cr && Input ? (
         <Box key="cr-buttons" flexDirection="row" columnGap={1}>
           {cr.parked
-            ? <Button key="cr-unpark" label="Unpark" onPress={() => void unparkCr($)} />
+            ? <Button key="cr-unpark" label="Unpark" onPress={() => void unparkCr($, crState)} />
             : <Button key="cr-park" label="Park" onPress={() => void update($, crForm, () => 'park')} />}
           <Button key="cr-note" label="Note" onPress={() => void update($, crForm, () => 'note')} />
           <Button key="cr-handoff" label="Handoff" onPress={() => void openHandoff($)} />
@@ -1596,7 +1606,7 @@ export const register: Register = (on, options) => {
             value={fields[name]}
             {...(placeholder ? { placeholder } : {})}
             onInput={v => void setCrField($, name, v)}
-            onSubmit={v => void setCrField($, name, v).then(() => saveCr($))}
+            onSubmit={v => void setCrField($, name, v).then(() => saveCr($, crState))}
           />
         )
         const reviewHint = openForm === 'handoff' ? undefined : 'empty: review reminder'
@@ -1617,7 +1627,7 @@ export const register: Register = (on, options) => {
                   onSelect={v => void update($, crFields, f => ({ ...f, mode: CR_MODES.find(m => m.value === v)?.value ?? 'remind' }))}
                 />
               ) : null}
-              <Button key="cr-save" label="Save" onPress={() => void saveCr($)} />
+              <Button key="cr-save" label="Save" onPress={() => void saveCr($, crState)} />
               <Button key="cr-cancel" label="Cancel" onPress={() => void closeCrForm($)} />
             </Box>
           </Box>

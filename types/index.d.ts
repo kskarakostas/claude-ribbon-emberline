@@ -90,12 +90,11 @@ export type CrParked = {
 /** A relay this session sent, with the reply to it so far (null until one comes). */
 export type CrRelay = { park_id: string; title: string; reply: 'accept' | 'decline' | 'landed' | null }
 
-/** What the ledger's `ribbon` subcommand answers: this session's park and other open items, the due count over all sessions, the pinned Control Room session. */
+/** What the ledger's `ribbon` subcommand answers: this session's park and other open items, the due count over all sessions. */
 export type CrView = {
   parked: CrParked | null
   mine: { note: number; handoff: number; relay: CrRelay[] }
   due: number
-  control_room: string | null
 }
 
 /** Which Control Room form is open in the expanded view. */

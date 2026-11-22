@@ -45,7 +45,6 @@ const expectAt = (text: string, expected: Date, now = NOW) => {
 }
 const FIELDS: CrFields = { ...EMPTY_FIELDS }
 const BAD_PUNCTUATION = /[\u2013\u2014\u00b7\u0387]/
-const LOCAL_ID = 'local_0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
 
 test('cr: the constants and the empty form', async () => {
   expect(CR_LEDGER_REL).toBe('/.claude/skills/cr-park/scripts/ledger.py')
@@ -372,20 +371,20 @@ const VIEW = {
   parked: { park_id: 'a1b2c3d4', waiting_on: 'Maria', expecting: 'the CSV', wake_at: '2026-11-24T07:00:00+00:00', wake_kind: 'date', wake_mode: 'fire', status: 'parked' },
   mine: { note: 2, handoff: 1, relay: [{ park_id: 'e5f6a7b8', title: 'ask Noesis', reply: 'accept' }] },
   due: 3,
-  control_room: LOCAL_ID,
 }
 
 test('toCrView: a valid answer becomes the view, and anything else is null', async () => {
   expect(toCrView(JSON.stringify(VIEW))).toEqual(VIEW)
-  expect(toCrView(JSON.stringify({ ...VIEW, parked: null, control_room: null }))).toEqual({ ...VIEW, parked: null, control_room: null })
-  expect(toCrView(JSON.stringify({ parked: null, mine: { note: 0, handoff: 0, relay: [] }, due: 0, control_room: null }))).toEqual({
+  expect(toCrView(JSON.stringify({ ...VIEW, parked: null }))).toEqual({ ...VIEW, parked: null })
+  expect(toCrView(JSON.stringify({ parked: null, mine: { note: 0, handoff: 0, relay: [] }, due: 0 }))).toEqual({
     parked: null,
     mine: { note: 0, handoff: 0, relay: [] },
     due: 0,
-    control_room: null,
   })
-  // Extra keys are dropped.
+  // Extra keys are dropped, whatever they hold: an older ledger's control_room among them.
   expect(toCrView(JSON.stringify({ ...VIEW, extra: 1 }))).toEqual(VIEW)
+  expect(toCrView(JSON.stringify({ ...VIEW, control_room: 'local_x' }))).toEqual(VIEW)
+  expect(toCrView(JSON.stringify({ ...VIEW, control_room: 7 }))).toEqual(VIEW)
   expect(toCrView(JSON.stringify(VIEW, null, 1) + '\n')).toEqual(VIEW)
 })
 
@@ -395,7 +394,7 @@ test('toCrView: missing keys, wrong types or text that is not JSON give null', a
     delete copy[key]
     return JSON.stringify(copy)
   }
-  for (const key of ['parked', 'mine', 'due', 'control_room']) expect(toCrView(without(key))).toBeNull()
+  for (const key of ['parked', 'mine', 'due']) expect(toCrView(without(key))).toBeNull()
   for (const bad of ['', 'garbage', '[]', 'null', '5', '{}', '{"error": "x"}']) expect(toCrView(bad)).toBeNull()
   expect(toCrView(JSON.stringify({ ...VIEW, due: '3' }))).toBeNull()
   expect(toCrView(JSON.stringify({ ...VIEW, due: -1 }))).toBeNull()
@@ -405,7 +404,6 @@ test('toCrView: missing keys, wrong types or text that is not JSON give null', a
   expect(toCrView(JSON.stringify({ ...VIEW, mine: { ...VIEW.mine, relay: [{ title: 'no id', reply: null }] } }))).toBeNull()
   expect(toCrView(JSON.stringify({ ...VIEW, parked: { ...VIEW.parked, waiting_on: 5 } }))).toBeNull()
   expect(toCrView(JSON.stringify({ ...VIEW, parked: 'yes' }))).toBeNull()
-  expect(toCrView(JSON.stringify({ ...VIEW, control_room: 7 }))).toBeNull()
 })
 
 test('toCrView: a relay without a title or with an unknown reply still draws', async () => {
@@ -444,8 +442,20 @@ test('statusLine: the park, then the counts, then each relay', async () => {
   expect(statusLine({ ...view, parked: { ...parked, wake_at: '' } })).toBe('Parked: waiting on Maria, fire | 2 notes | 1 handoff | relay accepted')
 })
 
+test('statusLine: a fired or due park says so, a parked one adds nothing', async () => {
+  const view = VIEW as unknown as CrView
+  const parked = { ...view.parked!, wake_at: iso(at(24, 9, 0)) }
+  const line = (status: string, wake_at = parked.wake_at) => statusLine({ ...view, mine: { note: 0, handoff: 0, relay: [] }, parked: { ...parked, status, wake_at } })
+  expect(line('parked')).toBe('Parked: waiting on Maria, fire Tue 24 Nov 09:00')
+  expect(line('fired')).toBe('Parked: waiting on Maria, fire Tue 24 Nov 09:00, fired')
+  expect(line('due')).toBe('Parked: waiting on Maria, fire Tue 24 Nov 09:00, due')
+  expect(line('review_due')).toBe('Parked: waiting on Maria, fire Tue 24 Nov 09:00, due')
+  expect(line('due', '')).toBe('Parked: waiting on Maria, fire, due')
+  expect(statusLine({ ...view, parked: { ...parked, status: 'fired' } })).toBe('Parked: waiting on Maria, fire Tue 24 Nov 09:00, fired | 2 notes | 1 handoff | relay accepted')
+})
+
 test('statusLine: zero counts are left out, nothing open is empty, one is singular', async () => {
-  const empty: CrView = { parked: null, mine: { note: 0, handoff: 0, relay: [] }, due: 0, control_room: null }
+  const empty: CrView = { parked: null, mine: { note: 0, handoff: 0, relay: [] }, due: 0 }
   expect(statusLine(empty)).toBe('')
   expect(statusLine({ ...empty, due: 5 })).toBe('') // due is the badge, not the line
   expect(statusLine({ ...empty, mine: { ...empty.mine, note: 1 } })).toBe('1 note')
@@ -455,7 +465,7 @@ test('statusLine: zero counts are left out, nothing open is empty, one is singul
 })
 
 test('statusLine: each relay shows its own state', async () => {
-  const empty: CrView = { parked: null, mine: { note: 0, handoff: 0, relay: [] }, due: 0, control_room: null }
+  const empty: CrView = { parked: null, mine: { note: 0, handoff: 0, relay: [] }, due: 0 }
   const relay = (reply: 'accept' | 'decline' | 'landed' | null) => ({ park_id: 'x', title: 't', reply })
   expect(statusLine({ ...empty, mine: { ...empty.mine, relay: [relay(null)] } })).toBe('relay sent')
   expect(statusLine({ ...empty, mine: { ...empty.mine, relay: [relay('landed')] } })).toBe('relay landed (claimed)')
@@ -503,8 +513,9 @@ test('no dashes or middle dots in any produced text', async () => {
   }
   for (const reply of [null, 'accept', 'decline', 'landed'] as const) add(relayWord(reply))
   const view = VIEW as unknown as CrView
-  const empty: CrView = { parked: null, mine: { note: 0, handoff: 0, relay: [] }, due: 0, control_room: null }
+  const empty: CrView = { parked: null, mine: { note: 0, handoff: 0, relay: [] }, due: 0 }
   for (const v of [view, empty, { ...view, parked: { ...view.parked!, wake_kind: 'review' as const, wake_mode: 'remind' as const } }]) add(statusLine(v), badgeText(v))
+  for (const status of ['fired', 'due', 'review_due']) add(statusLine({ ...view, parked: { ...view.parked!, status } }))
   expect(texts.length).toBeGreaterThan(40)
   for (const text of texts) expect(text).not.toMatch(BAD_PUNCTUATION)
 })

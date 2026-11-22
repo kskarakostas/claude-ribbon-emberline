@@ -187,10 +187,9 @@ export const ledgerOutcome = (r: { exitCode: number; stdout: string; stderr: str
 export const toCrView = (stdout: string): CrView | null => {
   const root = asObject(stdout)
   if (root === null) return null
-  const { parked, mine, due, control_room } = root
+  const { parked, mine, due } = root
   if (!isObject(mine) || !Array.isArray(mine.relay)) return null
   if (!isCount(mine.note) || !isCount(mine.handoff) || !isCount(due)) return null
-  if (control_room !== null && !isText(control_room)) return null
   let park: CrParked | null = null
   if (parked !== null) {
     if (!isObject(parked) || !isText(parked.park_id) || !isText(parked.waiting_on) || !isText(parked.expecting) || !isText(parked.status)) return null
@@ -211,7 +210,7 @@ export const toCrView = (stdout: string): CrView | null => {
     // shortcut: a reply the ledger may add later is kept as text and shown as it is (relayWord), not refused.
     relay.push({ park_id: r.park_id, title: isText(r.title) ? r.title : '', reply: isText(r.reply) ? (r.reply as CrRelay['reply']) : null })
   }
-  return { parked: park, mine: { note: mine.note, handoff: mine.handoff, relay }, due, control_room }
+  return { parked: park, mine: { note: mine.note, handoff: mine.handoff, relay }, due }
 }
 
 /** A relay's state in the pane's words: no reply is `sent`; a reply the pane does not know shows as it is. */
@@ -220,15 +219,17 @@ export const relayWord = (reply: CrRelay['reply']): string => (reply === null ? 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /**
- * This session's Control Room state in one line: the park (waiting on whom, how and when it wakes), then
- * its open notes and handoffs, then each relay with its state. Empty when nothing is open.
+ * This session's Control Room state in one line: the park (waiting on whom, how and when it wakes, and
+ * `fired` or `due` once it is), then its open notes and handoffs, then each relay with its state. Empty
+ * when nothing is open.
  */
 export const statusLine = (v: CrView): string => {
   const parts: string[] = []
   const p = v.parked
   if (p !== null) {
     const wakes = p.wake_kind === 'review' ? 'review' : p.wake_mode
-    parts.push(`Parked: waiting on ${p.waiting_on}, ${wakes}${p.wake_at !== '' ? ` ${fmtWake(p.wake_at)}` : ''}`)
+    const state = p.status === 'fired' ? ', fired' : p.status === 'due' || p.status === 'review_due' ? ', due' : ''
+    parts.push(`Parked: waiting on ${p.waiting_on}, ${wakes}${p.wake_at !== '' ? ` ${fmtWake(p.wake_at)}` : ''}${state}`)
   }
   if (v.mine.note > 0) parts.push(plural(v.mine.note, 'note'))
   if (v.mine.handoff > 0) parts.push(plural(v.mine.handoff, 'handoff'))
