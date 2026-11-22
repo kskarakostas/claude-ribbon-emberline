@@ -113,7 +113,8 @@ export const missingField = (form: CrForm, f: CrFields): string | null => {
 /**
  * What `ledger.py park --json` takes for a remind or fire park. The note is the fields as they would be
  * typed, the brief is fixed (the pane's Fire now sends it on a remind park too), and a fire park adds the
- * mode and its message. Without a wake time the ledger sets its review reminder.
+ * mode and its message. Without a wake time the ledger sets its review reminder. Never for mode `fresh`:
+ * that park goes through `freshParkArgs`, and this would read it as remind.
  */
 export const parkPayload = (f: CrFields, wakeAt: string | null): Record<string, string> => {
   const who = f.who.trim()

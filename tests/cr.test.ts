@@ -143,6 +143,34 @@ test('parseWhen: output carries an offset', async () => {
   }
 })
 
+test('parseWhen: the offset is the one at the target time, not at now, across a daylight saving change', async () => {
+  // Each "now" is the Saturday before the clocks move, so the Tuesday after is an hour off now's offset:
+  // EU in spring and autumn (Athens, 29 Mar and 25 Oct 2026), US in spring and autumn (8 Mar and 1 Nov 2026).
+  // Where this zone does not change on that day the case reads the same either way.
+  for (const [nowAt, targetAt] of [
+    [new Date(2026, 2, 28, 10, 0), new Date(2026, 2, 31, 9, 0)],
+    [new Date(2026, 9, 24, 10, 0), new Date(2026, 9, 27, 9, 0)],
+    [new Date(2026, 2, 7, 10, 0), new Date(2026, 2, 10, 9, 0)],
+    [new Date(2026, 9, 31, 10, 0), new Date(2026, 10, 3, 9, 0)],
+  ] as const) {
+    expect(nowAt.getDay()).toBe(6)
+    expect(targetAt.getDay()).toBe(2)
+    expectAt('Tue 09:00', targetAt, nowAt.getTime())
+  }
+})
+
+test('parseWhen: a local time that does not exist is shifted forward, and written as the instant it is', async () => {
+  // Athens skips 03:00 to 04:00 on Sun 29 Mar 2026 and New York skips 02:00 to 03:00 on Sun 8 Mar: the clock time asked for
+  // is not there, the Date constructor reads it as the hour after, and the text must carry that instant with its new offset.
+  const now = new Date(2026, 2, 7, 10, 0).getTime()
+  const athens = new Date(2026, 2, 29, 3, 30)
+  const newYork = new Date(2026, 2, 8, 2, 30)
+  expectAt('2026-03-29 03:30', athens, now)
+  expectAt('2026-03-08 02:30', newYork, now)
+  if (athens.getHours() !== 3) expect(wake('2026-03-29 03:30', now)).toBe(iso(new Date(2026, 2, 29, 4, 30)))
+  if (newYork.getHours() !== 2) expect(wake('2026-03-08 02:30', now)).toBe(iso(new Date(2026, 2, 8, 3, 30)))
+})
+
 test('noteTitle: up to 60 characters stays as it is', async () => {
   const fifty9 = 'a'.repeat(29) + ' ' + 'b'.repeat(29)
   const sixty = 'a'.repeat(29) + ' ' + 'b'.repeat(30)
