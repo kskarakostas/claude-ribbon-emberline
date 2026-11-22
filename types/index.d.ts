@@ -76,6 +76,37 @@ export type PaceSample = { at: number; used: number }
  */
 export type PaceLog = Record<string, { resetsAt: number; samples: PaceSample[] }>
 
+/** This session's open park as the Control Room ledger's `ribbon` subcommand reports it. */
+export type CrParked = {
+  park_id: string
+  waiting_on: string
+  expecting: string
+  wake_at: string
+  wake_kind: 'date' | 'review'
+  wake_mode: 'remind' | 'fire'
+  status: string
+}
+
+/** A relay this session sent, with the reply to it so far (null until one comes). */
+export type CrRelay = { park_id: string; title: string; reply: 'accept' | 'decline' | 'landed' | null }
+
+/** What the ledger's `ribbon` subcommand answers: this session's park and other open items, the due count over all sessions, the pinned Control Room session. */
+export type CrView = {
+  parked: CrParked | null
+  mine: { note: number; handoff: number; relay: CrRelay[] }
+  due: number
+  control_room: string | null
+}
+
+/** Which Control Room form is open in the expanded view. */
+export type CrForm = 'park' | 'note' | 'handoff'
+
+/** How a park is saved: a reminder, an automatic restart, or a fresh session. */
+export type CrMode = 'remind' | 'fire' | 'fresh'
+
+/** The text of the Control Room forms, kept as it is typed so a failed save loses nothing. */
+export type CrFields = { who: string; what: string; when: string; mode: CrMode; text: string; close: string; folder: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'emberline': {
@@ -100,6 +131,12 @@ declare module 'claude-code' {
       pace: PaceLog
       /** The version plugin.json declares, read at session start, for the card. */
       version: string | null
+      /** The Control Room ledger's view of this session, or null when there is no ledger or it did not answer. */
+      crView: CrView | null
+      /** The Control Room form open in the expanded view, if any. */
+      crForm: CrForm | null
+      /** What the Control Room forms hold. */
+      crFields: CrFields
     }
   }
 }
