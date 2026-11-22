@@ -2,6 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
+import { MUTED, WARN } from '../hooks/cache-art'
 import { EMPTY_FIELDS, notePayload, parkPayload, parseWhen } from '../hooks/cr'
 
 // The Control Room group in the expanded view: the ledger's `ribbon` answer, read at the session's start,
@@ -31,7 +32,9 @@ const RIBBON = {
   due: 3,
 }
 const STATUS = '2 notes | 1 handoff | relay accepted'
-const CR_TEXT = /Control Room|CR \d+ due/
+const CR_TEXT = /control room|\d+ due/i
+/** The desktop group's label, set like the card's section headers. */
+const LABEL = 'CONTROL ROOM'
 
 type Answer = { exitCode: number; stdout: string; stderr?: string } | 'reject'
 const ok = (body: unknown): Answer => ({ exitCode: 0, stdout: JSON.stringify(body) })
@@ -103,12 +106,12 @@ test('ribbon answering: status line and badge in the group row on desktop', asyn
   expect(runs).toEqual([['python3', LEDGER, 'ribbon']])
   const band = await mount($, 'desktop')
   const group = JSON.stringify(await band.find({ key: 'cr-group' }))
-  expect(group).toContain('Control Room')
+  expect(group).toContain(LABEL)
   expect(group).toContain(STATUS)
-  expect(await band.find({ text: 'Control Room' })).toBeDefined()
+  expect(await band.find({ text: LABEL })).toBeDefined()
   expect((await band.find({ key: 'cr-status' }))?.text).toBe(STATUS)
-  // Plain text, never a link: a remote surface draws any href but https: as plain text.
-  expect((await band.find({ key: 'cr-due' }))?.text).toBe('CR 3 due')
+  // Plain text, never a link: a remote surface draws any href but https: as plain text. No "CR": the label says it.
+  expect((await band.find({ key: 'cr-due' }))?.text).toBe('3 due')
   await band.unmount()
 })
 
@@ -128,12 +131,23 @@ test('desktop: the group is its own wrapping row under the card, the side column
   const columnKeys = keysIn(column)
   expect(columnKeys).toContain('set-warn')
   for (const key of CR_KEYS) expect(columnKeys).not.toContain(key)
-  expect(JSON.stringify(column)).not.toContain('Control Room')
+  expect(JSON.stringify(column)).not.toMatch(/control room/i)
   const group = (await band.find({ key: 'cr-group' })) as Exclude<Drawn, string | null | undefined>
   expect(group).toBeDefined()
   expect(keysIn(group)).toEqual(expect.arrayContaining(CR_KEYS))
-  expect(JSON.stringify(group)).toContain('Control Room')
-  expect(group.props).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' })
+  expect(JSON.stringify(group)).toContain(LABEL)
+  // Clear of the card above; label and buttons left, status and due count right, each part wrapping.
+  expect(group.props).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', marginTop: 1 })
+  const parts = (group.children ?? []) as Exclude<Drawn, string | null | undefined>[]
+  expect(parts.length).toBe(2)
+  for (const part of parts) expect(part.props).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' })
+  expect(keysIn(parts[0])).toEqual(expect.arrayContaining(['cr-park', 'cr-note', 'cr-handoff']))
+  expect(keysIn(parts[1])).toEqual(expect.arrayContaining(['cr-status', 'cr-due']))
+  // The label set like the card's section headers (IN CACHE, USAGE LIMITS).
+  expect((parts[0]!.children ?? [])[0]).toMatchObject({ type: 'Text', props: { color: MUTED, size: 'caption', weight: 'semibold' }, children: [LABEL] })
+  const textIn = async (key: string) => ((await band.find({ key })) as Exclude<Drawn, string | null | undefined>).children?.[0]
+  expect(await textIn('cr-status')).toMatchObject({ type: 'Text', props: { color: MUTED, size: 'footnote' }, children: [STATUS] })
+  expect(await textIn('cr-due')).toMatchObject({ type: 'Text', props: { color: WARN }, children: ['3 due'] })
   // Not inside the card row: under it, and above an open form.
   expect(keysIn((await band.find({ key: 'card-row' })) as Drawn)).not.toContain('cr-group')
   await band.press({ key: 'cr-note' })
@@ -145,8 +159,8 @@ test('desktop: the group is its own wrapping row under the card, the side column
 test('desktop: nothing open draws no line, the badge still shows', async ($, on) => {
   await start($, on, { answer: ok({ ...RIBBON, mine: { note: 0, handoff: 0, relay: [] } }) })
   const band = await mount($, 'desktop')
-  expect(await band.find({ text: 'Control Room' })).toBeDefined()
-  expect((await band.find({ key: 'cr-due' }))?.text).toBe('CR 3 due')
+  expect(await band.find({ text: LABEL })).toBeDefined()
+  expect((await band.find({ key: 'cr-due' }))?.text).toBe('3 due')
   expect(await band.find({ key: 'cr-status' })).toBeUndefined()
   await band.unmount()
 })
@@ -155,7 +169,7 @@ test('desktop: nothing due draws no badge', async ($, on) => {
   await start($, on, { answer: ok({ ...RIBBON, due: 0 }) })
   const band = await mount($, 'desktop')
   expect((await band.find({ key: 'cr-status' }))?.text).toBe(STATUS)
-  expect(await band.find({ text: /CR \d+ due/ })).toBeUndefined()
+  expect(await band.find({ text: /\d+ due/ })).toBeUndefined()
   expect(await band.find({ key: 'cr-due' })).toBeUndefined()
   await band.unmount()
 })
@@ -166,7 +180,7 @@ test('mobile: status line and badge, no buttons', async ($, on) => {
   expect((await band.find({ key: 'cr-status' }))?.text).toBe(STATUS)
   expect((await band.find({ key: 'cr-due' }))?.text).toBe('CR 3 due')
   expect(await band.find({ key: 'cr-park' })).toBeUndefined()
-  expect(await band.find({ text: 'Control Room' })).toBeUndefined()
+  expect(await band.find({ text: /control room/i })).toBeUndefined()
   await band.unmount()
 })
 
@@ -209,7 +223,7 @@ test('a failed refresh hides a group that was showing', async ($, on) => {
   await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: COLD_IDLE, context_tokens: 770000, model: 'claude-opus-5-5' })
   await clock.settle()
   const band = await mount($, 'desktop')
-  expect(await band.find({ text: 'Control Room' })).toBeDefined()
+  expect(await band.find({ text: LABEL })).toBeDefined()
   answer = 'reject'
   await ($.turn.complete as (e: unknown) => Promise<unknown>)({ reason: 'answer', answer: 'ok', durationMs: 1000, isAborted: false, turnId: 't' })
   await clock.settle()
@@ -252,7 +266,7 @@ test('card folded or not yet drawable: no group', async ($, on) => {
   expect(await band.find({ key: 'card' })).toBeUndefined()
   expect(await band.find({ text: CR_TEXT })).toBeUndefined()
   await band.press({ key: 'cache-fold' })
-  expect(await band.find({ text: 'Control Room' })).toBeDefined()
+  expect(await band.find({ text: LABEL })).toBeDefined()
   await band.unmount()
 })
 

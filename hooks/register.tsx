@@ -1578,7 +1578,8 @@ export const register: Register = (on, options) => {
       const cr = e.surface === 'desktop' || e.surface === 'mobile' ? await read($, crView) : null
       const crLine = cr ? statusLine(cr) : ''
       const crBadge = cr ? badgeText(cr) : null
-      // Keyed Boxes, since a Text carries no key. The badge is no link: a remote surface draws any href but https: as plain text.
+      // Mobile's line and badge (the desktop group draws its own below), in keyed Boxes, since a Text carries no key.
+      // The badge is no link: a remote surface draws any href but https: as plain text.
       const crStatus = crLine !== '' ? <Box key="cr-status"><Text color={MUTED}>{crLine}</Text></Box> : null
       const crDue = crBadge === null ? null : <Box key="cr-due"><Text>{crBadge}</Text></Box>
       // Tier 1 is desktop only: mobile may draw an Input as an empty Box, and a hook cannot tell.
@@ -1587,21 +1588,30 @@ export const register: Register = (on, options) => {
       // No Park form while parked: Unpark stands in its place.
       const openForm = formRead === 'park' && cr?.parked ? null : formRead
       // Where there is a picker, the group is a row of its own under the card row, the card's width: the side
-      // column is too narrow for three buttons. It wraps on a narrow band instead of clipping.
+      // column is too narrow for three buttons. Label and buttons left, status and due count right; each part
+      // wraps on a narrow band instead of clipping. The label is set like the card's section headers, so the
+      // count drops the "CR" that mobile's badge needs.
+      const crInfo = cr && (crLine !== '' || cr.due > 0) ? (
+        <Box key="cr-info" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
+          {crLine !== '' ? <Box key="cr-status"><Text color={MUTED} size="footnote">{crLine}</Text></Box> : null}
+          {cr.due > 0 ? <Box key="cr-due"><Text color={WARN}>{`${cr.due} due`}</Text></Box> : null}
+        </Box>
+      ) : null
       const crGroup = cr && Select ? (
-        <Box key="cr-group" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
-          <Text color={MUTED}>Control Room</Text>
-          {Input
-            ? [
-                cr.parked
-                  ? <Button key="cr-unpark" label="Unpark" onPress={() => void unparkCr($, crState)} />
-                  : <Button key="cr-park" label="Park" onPress={() => void update($, crForm, () => 'park')} />,
-                <Button key="cr-note" label="Note" onPress={() => void update($, crForm, () => 'note')} />,
-                <Button key="cr-handoff" label="Handoff" onPress={() => void openHandoff($)} />,
-              ]
-            : null}
-          {crStatus}
-          {crDue}
+        <Box key="cr-group" flexDirection="row" flexWrap="wrap" alignItems="center" justifyContent="space-between" columnGap={2} marginTop={1}>
+          <Box key="cr-actions" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
+            <Text color={MUTED} size="caption" weight="semibold">CONTROL ROOM</Text>
+            {Input
+              ? [
+                  cr.parked
+                    ? <Button key="cr-unpark" label="Unpark" onPress={() => void unparkCr($, crState)} />
+                    : <Button key="cr-park" label="Park" onPress={() => void update($, crForm, () => 'park')} />,
+                  <Button key="cr-note" label="Note" onPress={() => void update($, crForm, () => 'note')} />,
+                  <Button key="cr-handoff" label="Handoff" onPress={() => void openHandoff($)} />,
+                ]
+              : null}
+          </Box>
+          {crInfo}
         </Box>
       ) : null
       let crFormRow = null
