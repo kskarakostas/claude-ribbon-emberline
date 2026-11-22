@@ -2,6 +2,8 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
+import { EMPTY_FIELDS, notePayload, parkPayload, parseWhen } from '../hooks/cr'
+
 // The Control Room group in the expanded view: the ledger's `ribbon` answer, read at the session's start,
 // at each main turn's end and every 5 minutes, drawn as a status line and a due badge.
 
@@ -37,13 +39,24 @@ const ok = (body: unknown): Answer => ({ exitCode: 0, stdout: JSON.stringify(bod
 
 /**
  * Starts a session with the cache resumed (cold opens the card, warm keeps it folded), the ledger present or
- * not, and `ribbon` answering as given. Returns the clock and the argument vectors of the ledger runs.
+ * not, and `ribbon` answering as given (or as a function gives at each call). Any other ledger subcommand
+ * goes to `ledger`, refused when there is none. Returns the clock, the argument vectors of the ledger runs
+ * and the toasts.
  */
-const start = async ($: Engine, on: On, opts: { hasLedger?: boolean; answer?: Answer; idle?: number; withCache?: boolean } = {}) => {
-  const { hasLedger = true, answer = ok(RIBBON), idle = COLD_IDLE, withCache = true } = opts
+const start = async (
+  $: Engine,
+  on: On,
+  opts: { hasLedger?: boolean; answer?: Answer | (() => Answer); ledger?: (args: string[]) => Answer | Promise<Answer>; idle?: number; withCache?: boolean } = {},
+) => {
+  const { hasLedger = true, answer = ok(RIBBON), ledger, idle = COLD_IDLE, withCache = true } = opts
   mock.store(on)
   const clock = mock.clock(on, { now: NOW })
   const runs: string[][] = []
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined } as never
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: WINDOWS } }))
   on('classic.SessionStart', () => ({}))
@@ -51,19 +64,23 @@ const start = async ($: Engine, on: On, opts: { hasLedger?: boolean; answer?: An
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/k' : undefined }))
   on('fs.exists', (_, e) => ({ value: hasLedger && e.path === LEDGER }))
   on('session.id', () => ({ value: 'cli-now' }))
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     if (e.argv[1] !== LEDGER) return { deny: 'not the ledger' }
     runs.push([...e.argv])
-    // The ledger knows the session only by this variable, so the run must carry the current id.
-    if (e.argv.join(' ') !== `python3 ${LEDGER} ribbon` || e.init?.env?.CLAUDE_CODE_SESSION_ID !== 'cli-now') return { deny: 'wrong call' }
-    if (answer === 'reject') return { deny: 'timed out' }
-    return { value: { exitCode: answer.exitCode, stdout: answer.stdout, stderr: answer.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
+    // The ledger knows the session only by this variable, so every run must carry the current id.
+    if (e.argv[0] !== 'python3' || e.init?.env?.CLAUDE_CODE_SESSION_ID !== 'cli-now') return { deny: 'wrong call' }
+    const args = e.argv.slice(2)
+    const isRibbon = args.join(' ') === 'ribbon'
+    if (!isRibbon && ledger === undefined) return { deny: 'wrong call' }
+    const a = isRibbon ? (typeof answer === 'function' ? answer() : answer) : await ledger!(args)
+    if (a === 'reject') return { deny: 'timed out' }
+    return { value: { exitCode: a.exitCode, stdout: a.stdout, stderr: a.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
   if (withCache) await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: idle, context_tokens: 770000, model: 'claude-opus-5-5' })
   // The first read is not awaited by the session's start.
   await clock.settle()
-  return { clock, runs }
+  return { clock, runs, toasts }
 }
 
 const mount = ($: Engine, surface: 'desktop' | 'mobile' | 'terminal') =>
@@ -217,4 +234,313 @@ test('before the first reply the card cannot draw: no group', async ($, on) => {
     expect(await band.find({ text: CR_TEXT })).toBeUndefined()
     await band.unmount()
   }
+})
+
+// Tier 1: Park, Unpark and Note, saved by running the ledger, no model turn.
+
+const WAKE = '2099-01-06T09:00:00+02:00'
+const PARK_ITEM = { park_id: 'a1b2c3d4', kind: 'blocked', status: 'parked', waiting_on: 'Maria', expecting: 'the CSV', wake_at: WAKE, wake_kind: 'date', wake_mode: 'remind' }
+const NOTE_ITEM = { park_id: 'b2c3d4e5', kind: 'note', status: 'parked', wake_at: WAKE, wake_kind: 'review' }
+const PARKED_RIBBON = {
+  ...RIBBON,
+  parked: { park_id: 'a1b2c3d4', waiting_on: 'Maria', expecting: 'the CSV', wake_at: WAKE, wake_kind: 'date', wake_mode: 'remind', status: 'parked' },
+}
+const MARIA = { who: 'Maria', what: 'the CSV', when: 'Tue 09:00' }
+const fail = (error: string): Answer => ({ exitCode: 1, stdout: JSON.stringify({ error }) })
+
+type Band = Awaited<ReturnType<typeof mount>>
+/** The ledger runs that are not the view's read. */
+const writes = (runs: string[][]) => runs.filter(r => r[2] !== 'ribbon')
+/** Types each field as a person does, without Enter. */
+const fill = async (band: Band, fields: Record<string, string>) => {
+  for (const [name, text] of Object.entries(fields)) await band.input({ key: `cr-f-${name}`, text, kind: 'change' })
+}
+const wakeOf = (text: string): string => {
+  const w = parseWhen(text, NOW)
+  if (!('wakeAt' in w) || w.wakeAt === null) throw new Error(`no wake time in ${text}`)
+  return w.wakeAt
+}
+const payloadOf = (run: string[] | undefined) => JSON.parse(run?.[4] ?? 'null') as Record<string, string>
+
+test('Park then Save writes a remind park through the ledger', async ($, on) => {
+  let ribbon: unknown = RIBBON
+  const { runs, toasts, clock } = await start($, on, {
+    answer: () => ok(ribbon),
+    ledger: () => {
+      ribbon = PARKED_RIBBON
+      return ok(PARK_ITEM)
+    },
+  })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, MARIA)
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  const saved = writes(runs)
+  expect(saved.length).toBe(1)
+  expect(saved[0]!.slice(0, 4)).toEqual(['python3', LEDGER, 'park', '--json'])
+  expect(saved[0]!.length).toBe(5)
+  const payload = payloadOf(saved[0])
+  expect(payload).toEqual(parkPayload({ ...EMPTY_FIELDS, ...MARIA }, wakeOf('Tue 09:00')))
+  expect(payload.wake_at).toBe(wakeOf('Tue 09:00'))
+  expect(payload.wake_mode).toBeUndefined()
+  expect(toasts.at(-1)).toMatch(/^Parked [0-9a-f]{8}: wakes /)
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  // The view is read again after the save: Unpark now stands where Park was.
+  expect(runs.at(-1)).toEqual(['python3', LEDGER, 'ribbon'])
+  expect(await band.find({ key: 'cr-unpark' })).toBeDefined()
+  expect(await band.find({ key: 'cr-park' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('Enter in a field saves like Save', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { ledger: () => ok(PARK_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, { who: 'Maria', when: 'Tue 09:00' })
+  // A submit reaches only onSubmit, so the field's text must be kept from it before the save reads it.
+  await band.input({ key: 'cr-f-what', text: 'the CSV' })
+  await clock.settle()
+  const saved = writes(runs)
+  expect(saved.length).toBe(1)
+  expect(payloadOf(saved[0])).toEqual(parkPayload({ ...EMPTY_FIELDS, ...MARIA }, wakeOf('Tue 09:00')))
+  expect(toasts.at(-1)).toMatch(/^Parked a1b2c3d4: wakes /)
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('Fire mode adds wake_mode and fire_message', async ($, on) => {
+  const { runs, clock } = await start($, on, { ledger: () => ok({ ...PARK_ITEM, wake_mode: 'fire' }) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, MARIA)
+  await band.select({ key: 'cr-f-mode', value: 'fire' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  const payload = payloadOf(writes(runs)[0])
+  expect(payload).toEqual(parkPayload({ ...EMPTY_FIELDS, ...MARIA, mode: 'fire' }, wakeOf('Tue 09:00')))
+  expect(payload.wake_mode).toBe('fire')
+  expect(payload.fire_message).toBe('The wake time you set when parking has come.')
+  await band.unmount()
+})
+
+test('a missing required field refuses with a toast and no ledger call', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { ledger: () => ok(PARK_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, { who: 'Maria' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(writes(runs).length).toBe(0)
+  expect(toasts.at(-1)).toContain('Expecting')
+  expect((await band.find({ key: 'cr-f-who' }))?.text).toBe('Maria')
+  await band.unmount()
+})
+
+test('a bad When refuses with a toast, fields kept', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { ledger: () => ok(PARK_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, { ...MARIA, when: 'someday' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(writes(runs).length).toBe(0)
+  expect(toasts.at(-1)).toMatch(/^Not saved: When must be HH:MM/)
+  expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('someday')
+  expect((await band.find({ key: 'cr-f-who' }))?.text).toBe('Maria')
+  await band.unmount()
+})
+
+test('a ledger error keeps the form and its text', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { ledger: () => fail('local_id is required for a fire park (desktop sessions only)') })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, MARIA)
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(writes(runs).length).toBe(1)
+  expect(toasts.at(-1)).toBe('Not saved: local_id is required for a fire park (desktop sessions only)')
+  expect(await band.find({ key: 'cr-form' })).toBeDefined()
+  expect((await band.find({ key: 'cr-f-who' }))?.text).toBe('Maria')
+  expect((await band.find({ key: 'cr-f-what' }))?.text).toBe('the CSV')
+  await band.unmount()
+})
+
+test('a rejected run keeps the form and its text', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { ledger: () => 'reject' })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, MARIA)
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(writes(runs).length).toBe(1)
+  expect(toasts.at(-1)).toMatch(/^Not saved: .*timed out/)
+  expect((await band.find({ key: 'cr-f-who' }))?.text).toBe('Maria')
+  await band.unmount()
+})
+
+test('Save twice while the first runs makes one ledger call', async ($, on) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const { runs, toasts, clock } = await start($, on, {
+    ledger: async () => {
+      await gate
+      return ok(PARK_ITEM)
+    },
+  })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, MARIA)
+  await band.press({ key: 'cr-save' })
+  await band.press({ key: 'cr-save' })
+  await band.input({ key: 'cr-f-what', text: 'the CSV' })
+  release()
+  await clock.settle()
+  expect(writes(runs).length).toBe(1)
+  expect(toasts.filter(t => t.startsWith('Parked')).length).toBe(1)
+  await band.unmount()
+})
+
+test('Cancel clears the fields and closes the form', async ($, on) => {
+  const { runs } = await start($, on, { ledger: () => ok(PARK_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, MARIA)
+  await band.press({ key: 'cr-cancel' })
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  await band.press({ key: 'cr-park' })
+  expect((await band.find({ key: 'cr-f-who' }))?.text).toBe('')
+  expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('')
+  expect(writes(runs).length).toBe(0)
+  await band.unmount()
+})
+
+test('pressing Note while Park is open switches forms', async ($, on) => {
+  await start($, on)
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  expect(await band.find({ key: 'cr-f-who' })).toBeDefined()
+  expect(await band.find({ key: 'cr-f-mode' })).toBeDefined()
+  await band.press({ key: 'cr-note' })
+  expect(await band.find({ key: 'cr-f-text' })).toBeDefined()
+  expect(await band.find({ key: 'cr-f-close' })).toBeDefined()
+  expect(await band.find({ key: 'cr-f-when' })).toBeDefined()
+  expect(await band.find({ key: 'cr-f-who' })).toBeUndefined()
+  expect(await band.find({ key: 'cr-f-mode' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('a past date is refused by the ledger and its error toasted', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { ledger: () => fail('wake_at is in the past: 2020-01-01T09:00:00+02:00') })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, { ...MARIA, when: '2020-01-01 09:00' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  const saved = writes(runs)
+  expect(saved.length).toBe(1)
+  expect(payloadOf(saved[0]).wake_at).toBe(wakeOf('2020-01-01 09:00'))
+  expect(toasts.at(-1)).toBe('Not saved: wake_at is in the past: 2020-01-01T09:00:00+02:00')
+  expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('2020-01-01 09:00')
+  await band.unmount()
+})
+
+test('Note saves kind note with the derived title', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { ledger: () => ok(NOTE_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-note' })
+  const note = { text: 'Send Maria the CSV\nwith the totals per region', close: 'Maria has it' }
+  await fill(band, note)
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  const saved = writes(runs)
+  expect(saved.length).toBe(1)
+  expect(saved[0]!.slice(0, 4)).toEqual(['python3', LEDGER, 'add', '--json'])
+  const payload = payloadOf(saved[0])
+  expect(payload).toEqual(notePayload({ ...EMPTY_FIELDS, ...note }, null))
+  expect(payload.kind).toBe('note')
+  expect(payload.title).toBe('Send Maria the CSV')
+  expect(payload.wake_at).toBeUndefined()
+  expect(toasts.at(-1)).toMatch(/^Note b2c3d4e5 saved: review reminder \w{3} \d{1,2} \w{3} \d{2}:\d{2}$/)
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('Unpark shows instead of Park while parked and runs done', async ($, on) => {
+  let ribbon: unknown = PARKED_RIBBON
+  const { runs, toasts, clock } = await start($, on, {
+    answer: () => ok(ribbon),
+    ledger: () => {
+      ribbon = RIBBON
+      return ok({ ...PARK_ITEM, status: 'resumed' })
+    },
+  })
+  const band = await mount($, 'desktop')
+  expect(await band.find({ key: 'cr-park' })).toBeUndefined()
+  expect(await band.find({ key: 'cr-note' })).toBeDefined()
+  expect(await band.find({ key: 'cr-handoff' })).toBeDefined()
+  await band.press({ key: 'cr-unpark' })
+  await clock.settle()
+  expect(writes(runs)).toEqual([['python3', LEDGER, 'done']])
+  expect(toasts.at(-1)).toBe('Unparked a1b2c3d4')
+  expect(runs.at(-1)).toEqual(['python3', LEDGER, 'ribbon'])
+  expect(await band.find({ key: 'cr-park' })).toBeDefined()
+  expect(await band.find({ key: 'cr-unpark' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('Unpark on a stale view toasts the error and refreshes', async ($, on) => {
+  let ribbon: unknown = PARKED_RIBBON
+  const { runs, toasts, clock } = await start($, on, {
+    answer: () => ok(ribbon),
+    ledger: () => {
+      ribbon = RIBBON
+      return fail('this session has no open park')
+    },
+  })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-unpark' })
+  await clock.settle()
+  expect(writes(runs)).toEqual([['python3', LEDGER, 'done']])
+  expect(toasts.at(-1)).toBe('Not saved: this session has no open park')
+  expect(runs.at(-1)).toEqual(['python3', LEDGER, 'ribbon'])
+  expect(await band.find({ key: 'cr-park' })).toBeDefined()
+  await band.unmount()
+})
+
+test('Handoff and Fresh mode are not available yet: a toast, no ledger call, the form kept', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { ledger: () => ok(PARK_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-handoff' })
+  expect(await band.find({ key: 'cr-f-folder' })).toBeDefined()
+  await fill(band, { text: 'finish the CSV export' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(toasts.at(-1)).toBe('Not available yet')
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('finish the CSV export')
+  await band.press({ key: 'cr-park' })
+  await fill(band, MARIA)
+  await band.select({ key: 'cr-f-mode', value: 'fresh' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(toasts.length).toBe(2)
+  expect(toasts.at(-1)).toBe('Not available yet')
+  expect(writes(runs).length).toBe(0)
+  expect((await band.find({ key: 'cr-f-who' }))?.text).toBe('Maria')
+  await band.unmount()
+})
+
+test('no Tier 1 on mobile', async ($, on) => {
+  await start($, on)
+  // A form opened on desktop is not drawn on mobile either, where an Input may draw as an empty Box.
+  const desk = await mount($, 'desktop')
+  await desk.press({ key: 'cr-park' })
+  expect(await desk.find({ key: 'cr-form' })).toBeDefined()
+  const band = await mount($, 'mobile')
+  expect((await band.find({ key: 'cr-status' }))?.text).toBe(STATUS)
+  for (const key of ['cr-park', 'cr-unpark', 'cr-note', 'cr-handoff', 'cr-form', 'cr-f-who', 'cr-save']) expect(await band.find({ key })).toBeUndefined()
+  await band.unmount()
+  await desk.unmount()
 })

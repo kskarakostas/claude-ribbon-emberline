@@ -7,8 +7,8 @@ import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
 import { elapsedShare, noteReading, runOutAt } from './pace'
-import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, statusLine, toCrView } from './cr'
-import type { AgentRun, AgentStatus, BackgroundRun, CacheFacts, ContextMix, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
+import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, ledgerOutcome, missingField, notePayload, parkPayload, parseWhen, statusLine, toCrView } from './cr'
+import type { AgentRun, AgentStatus, BackgroundRun, CacheFacts, ContextMix, CrFields, CrForm, CrMode, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
 import {
   ACCENT, EMPTY, ERROR, HUE, INK, MUTED, ROBO_SIZE, TEXT, ticksSvg, tok, TTL_MS, WARN, WORD,
   cardSvg, chipSvg, familyOf, FLAME_H, FLAME_W, flameSvg, fmtClock, fmtIdle, fmtWhen, pricesSvg, HIT_LOW_AT, HITS_MAX, kindOf, nextCost, roboSvg, usageColour, usd,
@@ -79,12 +79,99 @@ let crLedger = ''
 const refreshCr = async ($: EngineInterface): Promise<void> => {
   const view = await (async () => {
     if (crLedger === '' || !(await $.fs.exists(crLedger))) return null
-    // The ledger knows the calling session only by this variable; `$.session.id()` is the transcript file's name, read on each call.
-    const r = await $.process.run(['python3', crLedger, 'ribbon'], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
+    const r = await runLedger($, ['ribbon'])
     return r.exitCode === 0 ? toCrView(r.stdout) : null
   })().catch(() => null)
   await update($, crView, () => view)
 }
+
+/** One ledger run, by argument vector (no shell, so a payload needs no quoting). Rejects as `$.process.run` does. */
+const runLedger = async ($: EngineInterface, args: string[]) =>
+  // The ledger knows the calling session only by this variable; `$.session.id()` is the transcript file's name, read on each call.
+  $.process.run(['python3', crLedger, ...args], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
+
+/** Which Control Room form is open under the card; one at a time. */
+const crForm = atom({ plugin: 'emberline', key: 'crForm' } as const, null as CrForm | null)
+/** What the forms hold, kept on each change so a failed save or a redraw keeps the text. */
+const crFields = atom({ plugin: 'emberline', key: 'crFields' } as const, EMPTY_FIELDS)
+/** A save or Unpark is running, so a second press does nothing: one press, one ledger run. */
+let crBusy = false
+/** The fields typed into an Input, Mode aside (a Select). */
+type CrTextField = Exclude<keyof CrFields, 'mode'>
+
+const setCrField = ($: EngineInterface, name: CrTextField, value: string) => update($, crFields, f => ({ ...f, [name]: value }))
+
+/** Cancel, and a successful save: the form closes and its fields clear. */
+const closeCrForm = async ($: EngineInterface): Promise<void> => {
+  await update($, crFields, () => ({ ...EMPTY_FIELDS }))
+  await update($, crForm, () => null)
+}
+
+/** A ledger run's outcome, a rejection (a timeout) included as an error. */
+const ledgerCall = async ($: EngineInterface, args: string[]): Promise<{ item: Record<string, unknown> } | { error: string }> => {
+  try {
+    return ledgerOutcome(await runLedger($, args))
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/** The stored item as a toast: `Parked a1b2c3d4: wakes Tue 24 Nov 09:00`, `Note a1b2c3d4 saved: review reminder ...`. */
+const savedText = (form: CrForm, item: Record<string, unknown>): string => {
+  const id = typeof item.park_id === 'string' ? item.park_id : ''
+  const at = typeof item.wake_at === 'string' ? fmtWake(item.wake_at) : ''
+  const wakes = `${item.wake_kind === 'review' ? 'review reminder' : 'wakes'} ${at}`.trimEnd()
+  return form === 'park' ? `Parked ${id}: ${wakes}` : `Note ${id} saved: ${wakes}`
+}
+
+/**
+ * Saves the open form with no model turn: Park (remind or fire) through `ledger.py park`, Note through
+ * `ledger.py add`. A missing field or a When it cannot read refuses before any run. On success the form
+ * closes and its fields clear; on any failure the toast says why and the form keeps everything.
+ */
+const saveCr = async ($: EngineInterface): Promise<void> => {
+  if (crBusy) return
+  crBusy = true
+  try {
+    const form = await read($, crForm)
+    if (form === null) return
+    const f = await read($, crFields)
+    const missing = missingField(form, f)
+    if (missing !== null) return $.ui.toast(`Not saved: ${missing} is required`)
+    const when = parseWhen(f.when, await $.clock.now())
+    if ('error' in when) return $.ui.toast(`Not saved: ${when.error}`)
+    // shortcut: Handoff and a fresh Park take a session turn, wired in Task 6; until then they say so and keep the form.
+    if (form === 'handoff' || f.mode === 'fresh') return $.ui.toast('Not available yet')
+    const payload = form === 'park' ? ['park', '--json', JSON.stringify(parkPayload(f, when.wakeAt))] : ['add', '--json', JSON.stringify(notePayload(f, when.wakeAt))]
+    const outcome = await ledgerCall($, payload)
+    if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
+    await closeCrForm($)
+    $.ui.toast(savedText(form, outcome.item))
+    await refreshCr($)
+  } finally {
+    crBusy = false
+  }
+}
+
+/** Ends this session's park through `ledger.py done`, then reads the view again, also when the view was stale. */
+const unparkCr = async ($: EngineInterface): Promise<void> => {
+  if (crBusy) return
+  crBusy = true
+  try {
+    const outcome = await ledgerCall($, ['done'])
+    $.ui.toast('error' in outcome ? `Not saved: ${outcome.error}` : `Unparked ${typeof outcome.item.park_id === 'string' ? outcome.item.park_id : ''}`.trimEnd())
+    await refreshCr($)
+  } finally {
+    crBusy = false
+  }
+}
+
+const CR_FORM_TITLES: Record<CrForm, string> = { park: 'Park this session', note: 'Note to self', handoff: 'Hand off to a new session' }
+const CR_MODES: { value: CrMode; label: string }[] = [
+  { value: 'remind', label: 'Remind' },
+  { value: 'fire', label: 'Fire' },
+  { value: 'fresh', label: 'Fresh' },
+]
 
 /** Reads the version from the manifest, once a session: a render may not read files or write state. */
 const noteVersion = async ($: EngineInterface): Promise<void> => {
@@ -1447,6 +1534,56 @@ export const register: Register = (on, options) => {
       // Keyed Boxes, since a Text carries no key. The badge is no link: a remote surface draws any href but https: as plain text.
       const crStatus = crLine !== '' ? <Box key="cr-status"><Text color={MUTED}>{crLine}</Text></Box> : null
       const crDue = crBadge === null ? null : <Box key="cr-due"><Text>{crBadge}</Text></Box>
+      // Tier 1 is desktop only: mobile may draw an Input as an empty Box, and a hook cannot tell.
+      const Input = cr && Select && 'Input' in ui ? ui.Input : null
+      const openForm = Input ? await read($, crForm) : null
+      const crButtons = cr && Input ? (
+        <Box key="cr-buttons" flexDirection="row" columnGap={1}>
+          {cr.parked
+            ? <Button key="cr-unpark" label="Unpark" onPress={() => void unparkCr($)} />
+            : <Button key="cr-park" label="Park" onPress={() => void update($, crForm, () => 'park')} />}
+          <Button key="cr-note" label="Note" onPress={() => void update($, crForm, () => 'note')} />
+          <Button key="cr-handoff" label="Handoff" onPress={() => void update($, crForm, () => 'handoff')} />
+        </Box>
+      ) : null
+      let crFormRow = null
+      if (Input && Select && openForm !== null) {
+        const fields = await read($, crFields)
+        // Enter saves like Save; a submit reaches only onSubmit, so it keeps the field's text first.
+        const field = (name: CrTextField, label: string, placeholder?: string) => (
+          <Input
+            key={`cr-f-${name}`}
+            label={label}
+            value={fields[name]}
+            {...(placeholder ? { placeholder } : {})}
+            onInput={v => void setCrField($, name, v)}
+            onSubmit={v => void setCrField($, name, v).then(() => saveCr($))}
+          />
+        )
+        const reviewHint = openForm === 'handoff' ? undefined : 'empty: review reminder'
+        crFormRow = (
+          <Box key="cr-form" flexDirection="column" marginTop={1}>
+            <Box key="cr-f-title"><Text bold>{CR_FORM_TITLES[openForm]}</Text></Box>
+            {openForm === 'park' ? [field('who', 'Waiting on'), field('what', 'Expecting')] : null}
+            {openForm === 'note' ? [field('text', 'Text'), field('close', 'Close when')] : null}
+            {openForm === 'handoff' ? [field('text', 'Text'), field('folder', 'Folder')] : null}
+            {field('when', 'When', reviewHint)}
+            <Box key="cr-f-actions" flexDirection="row" alignItems="center" columnGap={1}>
+              {openForm === 'park' ? (
+                <Select
+                  key="cr-f-mode"
+                  label="Mode"
+                  value={fields.mode}
+                  options={CR_MODES}
+                  onSelect={v => void update($, crFields, f => ({ ...f, mode: CR_MODES.find(m => m.value === v)?.value ?? 'remind' }))}
+                />
+              ) : null}
+              <Button key="cr-save" label="Save" onPress={() => void saveCr($)} />
+              <Button key="cr-cancel" label="Cancel" onPress={() => void closeCrForm($)} />
+            </Box>
+          </Box>
+        )
+      }
       card = (
         <Box key="card" flexDirection="column" paddingX={1}>
           <Box key="context-row" flexDirection="row" alignItems="center">
@@ -1468,11 +1605,14 @@ export const register: Register = (on, options) => {
                 {choice('set-auto', 'Auto', autoValue, WARM_PICKS, v => v, v => void setOption($, 'autoKeepWarm', v))}
                 {shown ? <Text key="version" color={MUTED}>{`v${shown}`}</Text> : null}
                 {cr ? <Text key="cr-head">Control Room</Text> : null}
+                {crButtons}
                 {crStatus}
                 {crDue}
               </Box>
             ) : null}
           </Box>
+          {/* The side column is narrow, so an open form takes a row of its own under the card, the card's width. */}
+          {crFormRow}
           {Select ? null : (
             <Box key="expanded" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
               <Button key="m-ember" label={`Ember ${capValue} ▸`} onPress={() => pickWarm($, nextEmber(capMs), guard, inTurn)} />
