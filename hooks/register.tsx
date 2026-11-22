@@ -7,7 +7,7 @@ import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
 import { elapsedShare, noteReading, runOutAt } from './pace'
-import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, crLink, statusLine, toCrView } from './cr'
+import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, statusLine, toCrView } from './cr'
 import type { AgentRun, AgentStatus, BackgroundRun, CacheFacts, ContextMix, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
 import {
   ACCENT, EMPTY, ERROR, HUE, INK, MUTED, ROBO_SIZE, TEXT, ticksSvg, tok, TTL_MS, WARN, WORD,
@@ -79,7 +79,7 @@ let crLedger = ''
 const refreshCr = async ($: EngineInterface): Promise<void> => {
   const view = await (async () => {
     if (crLedger === '' || !(await $.fs.exists(crLedger))) return null
-    // The ledger knows the calling session only by this variable; the session's own id stays current past /clear.
+    // The ledger knows the calling session only by this variable; `$.session.id()` is the transcript file's name, read on each call.
     const r = await $.process.run(['python3', crLedger, 'ribbon'], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
     return r.exitCode === 0 ? toCrView(r.stdout) : null
   })().catch(() => null)
@@ -1444,10 +1444,9 @@ export const register: Register = (on, options) => {
       const cr = await read($, crView)
       const crLine = cr ? statusLine(cr) : ''
       const crBadge = cr ? badgeText(cr) : null
-      const crHref = cr ? crLink(cr.control_room) : null
-      const Link = 'Link' in ui ? ui.Link : null
-      const crStatus = crLine !== '' ? <Text key="cr-status" color={MUTED}>{crLine}</Text> : null
-      const crDue = crBadge === null ? null : Link && crHref ? <Link key="cr-due" href={crHref} label={crBadge} /> : <Text key="cr-due">{crBadge}</Text>
+      // Keyed Boxes, since a Text carries no key. The badge is no link: a remote surface draws any href but https: as plain text.
+      const crStatus = crLine !== '' ? <Box key="cr-status"><Text color={MUTED}>{crLine}</Text></Box> : null
+      const crDue = crBadge === null ? null : <Box key="cr-due"><Text>{crBadge}</Text></Box>
       card = (
         <Box key="card" flexDirection="column" paddingX={1}>
           <Box key="context-row" flexDirection="row" alignItems="center">

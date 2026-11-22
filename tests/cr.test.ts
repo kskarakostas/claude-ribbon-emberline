@@ -4,7 +4,6 @@ import {
   badgeText,
   CR_LEDGER_REL,
   CR_REFRESH_MS,
-  crLink,
   EMPTY_FIELDS,
   fmtWake,
   freshParkArgs,
@@ -468,13 +467,6 @@ test('badgeText: hidden at 0, the count otherwise', async () => {
   expect(badgeText({ ...view, due: 0 })).toBeNull()
   expect(badgeText({ ...view, due: 3 })).toBe('CR 3 due')
   expect(badgeText({ ...view, due: 1 })).toBe('CR 1 due')
-})
-
-test('crLink: only an app session id makes a link', async () => {
-  expect(crLink(LOCAL_ID)).toBe(`claude://claude.ai/epitaxy/${LOCAL_ID}`)
-  for (const bad of [null, '', 'local_', 'local_0A1B2C3D-4e5f-4a6b-8c7d-9e0f1a2b3c4d', '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', `${LOCAL_ID}x`, ` ${LOCAL_ID}`, `${LOCAL_ID}\n`, 'local_x"y']) {
-    expect(crLink(bad)).toBeNull()
-  }
 })
 
 test('no dashes or middle dots in any produced text', async () => {

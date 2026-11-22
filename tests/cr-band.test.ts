@@ -12,6 +12,7 @@ const WINDOWS = [
 ]
 const PROPS = {
   hasSurvey: false,
+  isCollapsed: false,
   isWorking: false,
   maxRows: 12,
   bodyColumns: 80,
@@ -87,19 +88,17 @@ test('ribbon answering: status line and badge in the side column on desktop', as
   expect(column).toContain('Control Room')
   expect(column).toContain(STATUS)
   expect(await band.find({ text: 'Control Room' })).toBeDefined()
-  expect(await band.find({ text: STATUS })).toBeDefined()
-  // The badge is a Link to the Control Room session, but the engine draws a claude:// href as plain text on
-  // the desktop and mobile surfaces (it sends them https: links only), so the kit sees the text alone.
-  expect(await band.find({ text: 'CR 3 due' })).toBeDefined()
+  expect((await band.find({ key: 'cr-status' }))?.text).toBe(STATUS)
+  // Plain text, never a link: a remote surface draws any href but https: as plain text.
+  expect((await band.find({ key: 'cr-due' }))?.text).toBe('CR 3 due')
   await band.unmount()
 })
 
-test('desktop: no badge at 0 due, plain text without a Control Room session, no line when nothing is open', async ($, on) => {
+test('desktop: nothing open draws no line, the badge still shows', async ($, on) => {
   await start($, on, { answer: ok({ ...RIBBON, mine: { note: 0, handoff: 0, relay: [] }, control_room: null }) })
   const band = await mount($, 'desktop')
   expect(await band.find({ text: 'Control Room' })).toBeDefined()
-  expect(await band.find({ text: 'CR 3 due' })).toBeDefined()
-  expect(await band.find({ type: 'Link' })).toBeUndefined()
+  expect((await band.find({ key: 'cr-due' }))?.text).toBe('CR 3 due')
   expect(await band.find({ key: 'cr-status' })).toBeUndefined()
   await band.unmount()
 })
@@ -107,17 +106,17 @@ test('desktop: no badge at 0 due, plain text without a Control Room session, no 
 test('desktop: nothing due draws no badge', async ($, on) => {
   await start($, on, { answer: ok({ ...RIBBON, due: 0 }) })
   const band = await mount($, 'desktop')
-  expect(await band.find({ text: STATUS })).toBeDefined()
+  expect((await band.find({ key: 'cr-status' }))?.text).toBe(STATUS)
   expect(await band.find({ text: /CR \d+ due/ })).toBeUndefined()
-  expect(await band.find({ type: 'Link' })).toBeUndefined()
+  expect(await band.find({ key: 'cr-due' })).toBeUndefined()
   await band.unmount()
 })
 
 test('mobile: status line and badge, no buttons', async ($, on) => {
   await start($, on)
   const band = await mount($, 'mobile')
-  expect(await band.find({ text: STATUS })).toBeDefined()
-  expect(await band.find({ text: 'CR 3 due' })).toBeDefined()
+  expect((await band.find({ key: 'cr-status' }))?.text).toBe(STATUS)
+  expect((await band.find({ key: 'cr-due' }))?.text).toBe('CR 3 due')
   expect(await band.find({ key: 'cr-park' })).toBeUndefined()
   expect(await band.find({ text: 'Control Room' })).toBeUndefined()
   await band.unmount()

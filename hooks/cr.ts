@@ -21,8 +21,6 @@ const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const CLOCK = /^(\d{1,2}):(\d{2})$/
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
-/** An app session id, as the Control Room pane accepts one into a link. */
-const LOCAL_ID = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const REPLY_WORDS = new Map([
   ['accept', 'accepted'],
   ['decline', 'declined'],
@@ -240,6 +238,3 @@ export const statusLine = (v: CrView): string => {
 
 /** The due badge, or null when nothing is due. */
 export const badgeText = (v: CrView): string | null => (v.due > 0 ? `CR ${v.due} due` : null)
-
-/** The link to the pinned Control Room session, only for an id in the app's own format. */
-export const crLink = (id: string | null): string | null => (id !== null && LOCAL_ID.test(id) ? `claude://claude.ai/epitaxy/${id}` : null)
