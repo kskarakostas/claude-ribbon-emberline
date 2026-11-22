@@ -1650,9 +1650,9 @@ export const register: Register = (on, options) => {
               {openForm === 'handoff' ? [field('text', 'Text'), field('folder', 'Folder')] : null}
               {field('when', 'When', reviewHint)}
             </Box>
-            {/* Mode at the first field row, Save and Cancel at the last (a Button is taller than a field row, so
-                beside the middle row they spilled into the next); alone, Save and Cancel sit at the first. */}
-            <Box key="cr-side" flexDirection="column" justifyContent="space-between" alignItems="flex-start" flexShrink={0}>
+            {/* Mode (Park) at the first field row, Save and Cancel at the last in every form (a Button is taller
+                than a field row, so beside an upper row they spilled into the next). */}
+            <Box key="cr-side" flexDirection="column" justifyContent={openForm === 'park' ? 'space-between' : 'flex-end'} alignItems="flex-start" flexShrink={0}>
               {openForm === 'park' ? (
                 <Select
                   key="cr-f-mode"

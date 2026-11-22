@@ -537,10 +537,10 @@ test('each form: compact, three field rows in one label column, Mode and Save an
       expect(keysIn(fieldBox)).toEqual([`cr-c-${name}`, `cr-f-${name}`])
     }
     // Beside the fields: for Park the Mode picker at the first row and Save and Cancel at the last, the middle
-    // row free; else Save and Cancel alone. A gap between Save and Cancel.
+    // row free; else Save and Cancel alone, at the last row too. A gap between Save and Cancel.
     const sideBox = (await band.find({ key: 'cr-side' })) as El
     expect(keysIn(sideBox)).toEqual(side)
-    expect(sideBox.props).toMatchObject({ flexDirection: 'column', justifyContent: 'space-between' })
+    expect(sideBox.props).toMatchObject({ flexDirection: 'column', justifyContent: button === 'cr-park' ? 'space-between' : 'flex-end' })
     expect(((await band.find({ key: 'cr-f-actions' })) as El).props).toMatchObject({ flexDirection: 'row', columnGap: 1 })
   }
   // One label width across every row of every form, wide enough for "Waiting on" and "Close when".
