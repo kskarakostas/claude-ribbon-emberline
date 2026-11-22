@@ -93,6 +93,7 @@ test('no ledger: no Control Room text on desktop or mobile', async ($, on) => {
     const band = await mount($, surface)
     expect(await band.find({ key: 'card' })).toBeDefined()
     expect(await band.find({ text: CR_TEXT })).toBeUndefined()
+    expect(await band.find({ key: 'cr-group' })).toBeUndefined()
     await band.unmount()
   }
 })
@@ -759,7 +760,7 @@ test('vscode: no Control Room group, Tier 1 or Tier 2', async ($, on) => {
   await start($, on)
   const band = await mount($, 'vscode')
   expect(await band.find({ key: 'card' })).toBeDefined()
-  for (const key of ['cr-park', 'cr-note', 'cr-form', 'cr-status', 'cr-due']) expect(await band.find({ key })).toBeUndefined()
+  for (const key of ['cr-group', 'cr-park', 'cr-note', 'cr-form', 'cr-status', 'cr-due']) expect(await band.find({ key })).toBeUndefined()
   expect(await band.find({ text: CR_TEXT })).toBeUndefined()
   await band.unmount()
 })
