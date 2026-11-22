@@ -83,7 +83,7 @@ const start = async (
   return { clock, runs, toasts }
 }
 
-const mount = ($: Engine, surface: 'desktop' | 'mobile' | 'terminal') =>
+const mount = ($: Engine, surface: 'desktop' | 'mobile' | 'terminal' | 'vscode') =>
   $.ui.mount({ plugin: 'emberline', surface, component: 'AbovePrompt', props: PROPS })
 
 test('no ledger: no Control Room text on desktop or mobile', async ($, on) => {
@@ -284,7 +284,8 @@ test('Park then Save writes a remind park through the ledger', async ($, on) => 
   expect(payload).toEqual(parkPayload({ ...EMPTY_FIELDS, ...MARIA }, wakeOf('Tue 09:00')))
   expect(payload.wake_at).toBe(wakeOf('Tue 09:00'))
   expect(payload.wake_mode).toBeUndefined()
-  expect(toasts.at(-1)).toMatch(/^Parked [0-9a-f]{8}: wakes /)
+  // The stored wake time in local words (this machine and its tests run in Europe/Athens, where WAKE is 09:00).
+  expect(toasts.at(-1)).toBe('Parked a1b2c3d4: wakes Tue 6 Jan 09:00')
   expect(await band.find({ key: 'cr-form' })).toBeUndefined()
   // The view is read again after the save: Unpark now stands where Park was.
   expect(runs.at(-1)).toEqual(['python3', LEDGER, 'ribbon'])
@@ -543,4 +544,47 @@ test('no Tier 1 on mobile', async ($, on) => {
   for (const key of ['cr-park', 'cr-unpark', 'cr-note', 'cr-handoff', 'cr-form', 'cr-f-who', 'cr-save']) expect(await band.find({ key })).toBeUndefined()
   await band.unmount()
   await desk.unmount()
+})
+
+test('a Mode left on Fresh in Park does not reach a Note save', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { ledger: () => ok(NOTE_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await band.select({ key: 'cr-f-mode', value: 'fresh' })
+  await band.press({ key: 'cr-note' })
+  await fill(band, { text: 'Send Maria the CSV', close: 'Maria has it' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  const saved = writes(runs)
+  expect(saved.length).toBe(1)
+  expect(saved[0]!.slice(0, 4)).toEqual(['python3', LEDGER, 'add', '--json'])
+  expect(toasts).not.toContain('Not available yet')
+  await band.unmount()
+})
+
+test('vscode: no Control Room group, Tier 1 or Tier 2', async ($, on) => {
+  await start($, on)
+  const band = await mount($, 'vscode')
+  expect(await band.find({ key: 'card' })).toBeDefined()
+  for (const key of ['cr-park', 'cr-note', 'cr-form', 'cr-status', 'cr-due']) expect(await band.find({ key })).toBeUndefined()
+  expect(await band.find({ text: CR_TEXT })).toBeUndefined()
+  await band.unmount()
+})
+
+test('a park save while already parked is refused, and the Park form is not drawn while parked', async ($, on) => {
+  let ribbon: unknown = RIBBON
+  const { runs, clock } = await start($, on, { answer: () => ok(ribbon), ledger: () => ok(PARK_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await fill(band, MARIA)
+  // The session gets parked elsewhere (a typed /cr-park); the turn's end reads the view again.
+  ribbon = PARKED_RIBBON
+  await ($.turn.complete as (e: unknown) => Promise<unknown>)({ reason: 'answer', answer: 'ok', durationMs: 1000, isAborted: false, turnId: 't' })
+  await clock.settle()
+  // The drawing follows the view: Unpark, and no Park form, so there is no Save to press.
+  expect(await band.find({ key: 'cr-unpark' })).toBeDefined()
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  expect(await band.find({ key: 'cr-save' })).toBeUndefined()
+  expect(writes(runs).length).toBe(0)
+  await band.unmount()
 })

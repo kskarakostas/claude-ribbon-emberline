@@ -135,13 +135,16 @@ const saveCr = async ($: EngineInterface): Promise<void> => {
   try {
     const form = await read($, crForm)
     if (form === null) return
+    // Unpark stands in for Park while parked; a form drawn before the view caught up must not re-park (the ledger would update the park).
+    if (form === 'park' && (await read($, crView))?.parked) return $.ui.toast('Not saved: this session is already parked')
     const f = await read($, crFields)
     const missing = missingField(form, f)
     if (missing !== null) return $.ui.toast(`Not saved: ${missing} is required`)
     const when = parseWhen(f.when, await $.clock.now())
     if ('error' in when) return $.ui.toast(`Not saved: ${when.error}`)
     // shortcut: Handoff and a fresh Park take a session turn, wired in Task 6; until then they say so and keep the form.
-    if (form === 'handoff' || f.mode === 'fresh') return $.ui.toast('Not available yet')
+    // Mode stays in the fields across forms, so it counts only for Park.
+    if (form === 'handoff' || (form === 'park' && f.mode === 'fresh')) return $.ui.toast('Not available yet')
     const payload = form === 'park' ? ['park', '--json', JSON.stringify(parkPayload(f, when.wakeAt))] : ['add', '--json', JSON.stringify(notePayload(f, when.wakeAt))]
     const outcome = await ledgerCall($, payload)
     if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
@@ -1528,15 +1531,18 @@ export const register: Register = (on, options) => {
       const warnValue = WARN_PICKS.includes(warnSet) ? warnSet : String(DEFAULT_WARN_MIN)
       const autoValue = WARM_PICKS.includes(autoSet) ? autoSet : 'off'
       const shown = await read($, version)
-      const cr = await read($, crView)
+      // The spec's surfaces, said here although the band is raised on neither VS Code nor the terminal: Tier 2 on desktop and mobile.
+      const cr = e.surface === 'desktop' || e.surface === 'mobile' ? await read($, crView) : null
       const crLine = cr ? statusLine(cr) : ''
       const crBadge = cr ? badgeText(cr) : null
       // Keyed Boxes, since a Text carries no key. The badge is no link: a remote surface draws any href but https: as plain text.
       const crStatus = crLine !== '' ? <Box key="cr-status"><Text color={MUTED}>{crLine}</Text></Box> : null
       const crDue = crBadge === null ? null : <Box key="cr-due"><Text>{crBadge}</Text></Box>
       // Tier 1 is desktop only: mobile may draw an Input as an empty Box, and a hook cannot tell.
-      const Input = cr && Select && 'Input' in ui ? ui.Input : null
-      const openForm = Input ? await read($, crForm) : null
+      const Input = cr && e.surface === 'desktop' && Select && 'Input' in ui ? ui.Input : null
+      const formRead = Input ? await read($, crForm) : null
+      // No Park form while parked: Unpark stands in its place.
+      const openForm = formRead === 'park' && cr?.parked ? null : formRead
       const crButtons = cr && Input ? (
         <Box key="cr-buttons" flexDirection="row" columnGap={1}>
           {cr.parked
