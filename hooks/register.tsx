@@ -1619,10 +1619,11 @@ export const register: Register = (on, options) => {
       let crFormRow = null
       if (Input && Select && openForm !== null) {
         const fields = await read($, crFields)
-        // The band's height is limited, so the form is three rows: the text fields on the left, each with its
-        // label in a column of one width so every field starts at the same x, and beside them the Mode picker
-        // (Park) and Save and Cancel. The label is a Text, not the field's own `label`, which draws at the
-        // label's own width. Enter saves like Save; a submit reaches only onSubmit, so it keeps the field's text first.
+        // The band's height is limited and the desktop draws each Input at a fixed width (about a quarter of the
+        // band), so the form is two rows of two groups: the first two fields, then When with the Mode picker (Park)
+        // and Save and Cancel. Each label has one width, so the second groups of both rows start at the same x.
+        // The label is a Text, not the field's own `label`, which draws at the label's own width.
+        // Enter saves like Save; a submit reaches only onSubmit, so it keeps the field's text first.
         const field = (name: CrTextField, label: string, placeholder?: string) => (
           <Box key={`cr-r-${name}`} flexDirection="row" alignItems="center" columnGap={1}>
             <Box key={`cr-l-${name}`} width={CR_LABEL_W} flexShrink={0}><Text color={MUTED}>{label}</Text></Box>
@@ -1638,35 +1639,36 @@ export const register: Register = (on, options) => {
           </Box>
         )
         const reviewHint = openForm === 'handoff' ? undefined : 'empty: review reminder'
+        // Each row wraps, so on a narrow band its second group drops under the first instead of clipping.
+        const formRow = (n: 1 | 2, groups: JSX.Element[]) => (
+          <Box key={`cr-row-${n}`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={3}>{groups}</Box>
+        )
         crFormRow = (
-          // Stretched, so the right column is as tall as the fields and can spread its contents down them.
-          <Box key="cr-form" flexDirection="row" alignItems="stretch" columnGap={3} marginTop={1}>
-            {/* Not grown: the desktop draws an Input at its own width (the 1.8.3 live check: a stretched, grown Box
-                left it a third of the card), so a grown column would push Mode and Save to the card's far edge.
-                The smallest step between the rows, so the fields do not touch without the form growing much. */}
-            <Box key="cr-fields" flexDirection="column" rowGap="xs">
-              {openForm === 'park' ? [field('who', 'Waiting on'), field('what', 'Expecting')] : null}
-              {openForm === 'note' ? [field('text', 'Text'), field('close', 'Close when')] : null}
-              {openForm === 'handoff' ? [field('text', 'Text'), field('folder', 'Folder')] : null}
-              {field('when', 'When', reviewHint)}
-            </Box>
-            {/* Mode (Park) at the first field row, Save and Cancel at the last in every form (a Button is taller
-                than a field row, so beside an upper row they spilled into the next). */}
-            <Box key="cr-side" flexDirection="column" justifyContent={openForm === 'park' ? 'space-between' : 'flex-end'} alignItems="flex-start" flexShrink={0}>
-              {openForm === 'park' ? (
-                <Select
-                  key="cr-f-mode"
-                  label="Mode"
-                  value={fields.mode}
-                  options={CR_MODES}
-                  onSelect={v => void update($, crFields, f => ({ ...f, mode: CR_MODES.find(m => m.value === v)?.value ?? 'remind' }))}
-                />
-              ) : null}
-              <Box key="cr-f-actions" flexDirection="row" alignItems="center" columnGap={1}>
-                <Button key="cr-save" label="Save" onPress={() => void saveCr($, crState)} />
-                <Button key="cr-cancel" label="Cancel" onPress={() => void closeCrForm($)} />
-              </Box>
-            </Box>
+          // The smallest step between the rows, so the fields do not touch without the form growing much.
+          <Box key="cr-form" flexDirection="column" rowGap="xs" marginTop={1}>
+            {formRow(1, openForm === 'park'
+              ? [field('who', 'Waiting on'), field('what', 'Expecting')]
+              : openForm === 'note'
+                ? [field('text', 'Text'), field('close', 'Close when')]
+                : [field('text', 'Text'), field('folder', 'Folder')])}
+            {formRow(2, [
+              field('when', 'When', reviewHint),
+              <Box key="cr-side" flexDirection="row" alignItems="center" columnGap={2}>
+                {openForm === 'park' ? (
+                  <Select
+                    key="cr-f-mode"
+                    label="Mode"
+                    value={fields.mode}
+                    options={CR_MODES}
+                    onSelect={v => void update($, crFields, f => ({ ...f, mode: CR_MODES.find(m => m.value === v)?.value ?? 'remind' }))}
+                  />
+                ) : null}
+                <Box key="cr-f-actions" flexDirection="row" alignItems="center" columnGap={1}>
+                  <Button key="cr-save" label="Save" onPress={() => void saveCr($, crState)} />
+                  <Button key="cr-cancel" label="Cancel" onPress={() => void closeCrForm($)} />
+                </Box>
+              </Box>,
+            ])}
           </Box>
         )
       }
