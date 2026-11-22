@@ -1586,13 +1586,22 @@ export const register: Register = (on, options) => {
       const formRead = Input ? await read($, crForm) : null
       // No Park form while parked: Unpark stands in its place.
       const openForm = formRead === 'park' && cr?.parked ? null : formRead
-      const crButtons = cr && Input ? (
-        <Box key="cr-buttons" flexDirection="row" columnGap={1}>
-          {cr.parked
-            ? <Button key="cr-unpark" label="Unpark" onPress={() => void unparkCr($, crState)} />
-            : <Button key="cr-park" label="Park" onPress={() => void update($, crForm, () => 'park')} />}
-          <Button key="cr-note" label="Note" onPress={() => void update($, crForm, () => 'note')} />
-          <Button key="cr-handoff" label="Handoff" onPress={() => void openHandoff($)} />
+      // Where there is a picker, the group is a row of its own under the card row, the card's width: the side
+      // column is too narrow for three buttons. It wraps on a narrow band instead of clipping.
+      const crGroup = cr && Select ? (
+        <Box key="cr-group" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
+          <Text color={MUTED}>Control Room</Text>
+          {Input
+            ? [
+                cr.parked
+                  ? <Button key="cr-unpark" label="Unpark" onPress={() => void unparkCr($, crState)} />
+                  : <Button key="cr-park" label="Park" onPress={() => void update($, crForm, () => 'park')} />,
+                <Button key="cr-note" label="Note" onPress={() => void update($, crForm, () => 'note')} />,
+                <Button key="cr-handoff" label="Handoff" onPress={() => void openHandoff($)} />,
+              ]
+            : null}
+          {crStatus}
+          {crDue}
         </Box>
       ) : null
       let crFormRow = null
@@ -1653,14 +1662,11 @@ export const register: Register = (on, options) => {
                 {choice('set-warn', 'Warn', warnValue, WARN_PICKS, v => (v === 'off' ? 'off' : `${v}m`), v => void setOption($, 'warnMinutes', v))}
                 {choice('set-auto', 'Auto', autoValue, WARM_PICKS, v => v, v => void setOption($, 'autoKeepWarm', v))}
                 {shown ? <Text key="version" color={MUTED}>{`v${shown}`}</Text> : null}
-                {cr ? <Text key="cr-head">Control Room</Text> : null}
-                {crButtons}
-                {crStatus}
-                {crDue}
               </Box>
             ) : null}
           </Box>
-          {/* The side column is narrow, so an open form takes a row of its own under the card, the card's width. */}
+          {crGroup}
+          {/* An open form takes a row of its own under the group, the card's width. */}
           {crFormRow}
           {Select ? null : (
             <Box key="expanded" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>

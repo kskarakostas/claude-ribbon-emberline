@@ -97,17 +97,47 @@ test('no ledger: no Control Room text on desktop or mobile', async ($, on) => {
   }
 })
 
-test('ribbon answering: status line and badge in the side column on desktop', async ($, on) => {
+test('ribbon answering: status line and badge in the group row on desktop', async ($, on) => {
   const { runs } = await start($, on)
   expect(runs).toEqual([['python3', LEDGER, 'ribbon']])
   const band = await mount($, 'desktop')
-  const column = JSON.stringify(await band.find({ key: 'expanded' }))
-  expect(column).toContain('Control Room')
-  expect(column).toContain(STATUS)
+  const group = JSON.stringify(await band.find({ key: 'cr-group' }))
+  expect(group).toContain('Control Room')
+  expect(group).toContain(STATUS)
   expect(await band.find({ text: 'Control Room' })).toBeDefined()
   expect((await band.find({ key: 'cr-status' }))?.text).toBe(STATUS)
   // Plain text, never a link: a remote surface draws any href but https: as plain text.
   expect((await band.find({ key: 'cr-due' }))?.text).toBe('CR 3 due')
+  await band.unmount()
+})
+
+type Drawn = { key?: unknown; props?: Record<string, unknown>; children?: unknown[] } | string | null | undefined
+/** Every key in a drawn element and under it, in drawing order: the found element carries `key`, its children `props.key`. */
+const keysIn = (d: Drawn): string[] => {
+  if (d === null || d === undefined || typeof d === 'string') return []
+  const key = d.key ?? d.props?.key
+  return [...(typeof key === 'string' ? [key] : []), ...(d.children ?? []).flatMap(c => keysIn(c as Drawn))]
+}
+const CR_KEYS = ['cr-park', 'cr-note', 'cr-handoff', 'cr-status', 'cr-due']
+
+test('desktop: the group is its own wrapping row under the card, the side column keeps the settings only', async ($, on) => {
+  await start($, on)
+  const band = await mount($, 'desktop')
+  const column = (await band.find({ key: 'expanded' })) as Drawn
+  const columnKeys = keysIn(column)
+  expect(columnKeys).toContain('set-warn')
+  for (const key of CR_KEYS) expect(columnKeys).not.toContain(key)
+  expect(JSON.stringify(column)).not.toContain('Control Room')
+  const group = (await band.find({ key: 'cr-group' })) as Exclude<Drawn, string | null | undefined>
+  expect(group).toBeDefined()
+  expect(keysIn(group)).toEqual(expect.arrayContaining(CR_KEYS))
+  expect(JSON.stringify(group)).toContain('Control Room')
+  expect(group.props).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' })
+  // Not inside the card row: under it, and above an open form.
+  expect(keysIn((await band.find({ key: 'card-row' })) as Drawn)).not.toContain('cr-group')
+  await band.press({ key: 'cr-note' })
+  const order = keysIn((await band.find({ key: 'card' })) as Drawn).filter(k => ['card-row', 'cr-group', 'cr-form'].includes(k))
+  expect(order).toEqual(['card-row', 'cr-group', 'cr-form'])
   await band.unmount()
 })
 
