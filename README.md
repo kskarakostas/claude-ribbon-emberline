@@ -28,7 +28,9 @@ Claude's prompt cache expires an hour after the last request. Come back later an
 - The cache hit of the last 20 requests as a strip of bars, a hit under 50% in amber.
 - While keep-warm holds, its time left and about when the cache will go cold.
 - After the first ping, this session's tally: pings, what they cost, what a re-cache would cost, and the last ping's time and tokens read.
-- The version this session runs, as `v1.7.1` with the settings, read from `plugin.json` when the session starts. When the ribbon runs from a plugin folder (`CLAUDE_CODE_PLUGIN_DIRS`), this is that folder's version, not the installed one.
+- The version this session runs, as `v1.8.0` with the settings, read from `plugin.json` when the session starts. When the ribbon runs from a plugin folder (`CLAUDE_CODE_PLUGIN_DIRS`), this is that folder's version, not the installed one.
+
+A Control Room group appears there only when Control Room's ledger is installed (`~/.claude/skills/cr-park/scripts/ledger.py`, a version that answers its `ribbon` command); Control Room is a separate session-inbox tool, and without it nothing is drawn and nothing is run for it. On the desktop app the group sits under the settings with `Park` (`Unpark` while the session is parked), `Note` and `Handoff` buttons that open a form under the card, one line of this session's open items, and the count of due items as plain text. The mobile app shows the line and the count, without buttons.
 
 ![The expanded view: what fills the context, the cache with its hit strip, the next message's price on each model, and the Warn, Auto and Agents panel controls](docs/card.png)
 
