@@ -211,7 +211,10 @@ const unparkCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
   }
 }
 
-const CR_FORM_TITLES: Record<CrForm, string> = { park: 'Park this session', note: 'Note to self', handoff: 'Hand off to a new session' }
+/** Form headings, set like the card's section headers (caption, semibold, muted, upper case). */
+const CR_FORM_TITLES: Record<CrForm, string> = { park: 'PARK THIS SESSION', note: 'NOTE TO SELF', handoff: 'HAND OFF TO A NEW SESSION' }
+/** The forms' label column in cells, one width for every form: the longest label ("Waiting on", "Close when") and a gap. */
+const CR_LABEL_W = 12
 const CR_MODES: { value: CrMode; label: string }[] = [
   { value: 'remind', label: 'Remind' },
   { value: 'fire', label: 'Fire' },
@@ -1618,34 +1621,51 @@ export const register: Register = (on, options) => {
       if (Input && Select && openForm !== null) {
         const fields = await read($, crFields)
         // Enter saves like Save; a submit reaches only onSubmit, so it keeps the field's text first.
-        const field = (name: CrTextField, label: string, placeholder?: string) => (
-          <Input
-            key={`cr-f-${name}`}
-            label={label}
-            value={fields[name]}
-            {...(placeholder ? { placeholder } : {})}
-            onInput={v => void setCrField($, name, v)}
-            onSubmit={v => void setCrField($, name, v).then(() => saveCr($, crState))}
-          />
+        // Each field a row: its label in a column of one width, so every field starts at the same x, then the
+        // field in a column that grows (stretched for a text field), the row capped at two thirds of the card.
+        // The label is a Text, not the field's own `label`, which draws at the label's own width.
+        const row = (name: CrTextField | 'mode', label: string, control: JSX.Element, stretch: boolean) => (
+          <Box key={`cr-r-${name}`} flexDirection="row" alignItems="center" width="66%">
+            <Box key={`cr-l-${name}`} width={CR_LABEL_W} flexShrink={0}><Text color={MUTED}>{label}</Text></Box>
+            <Box key={`cr-c-${name}`} flexDirection="column" alignItems={stretch ? 'stretch' : 'flex-start'} flexGrow={1}>{control}</Box>
+          </Box>
         )
+        // Enter saves like Save; a submit reaches only onSubmit, so it keeps the field's text first.
+        const field = (name: CrTextField, label: string, placeholder?: string) =>
+          row(
+            name,
+            label,
+            <Input
+              key={`cr-f-${name}`}
+              value={fields[name]}
+              {...(placeholder ? { placeholder } : {})}
+              onInput={v => void setCrField($, name, v)}
+              onSubmit={v => void setCrField($, name, v).then(() => saveCr($, crState))}
+            />,
+            true,
+          )
         const reviewHint = openForm === 'handoff' ? undefined : 'empty: review reminder'
         crFormRow = (
-          <Box key="cr-form" flexDirection="column" marginTop={1}>
-            <Box key="cr-f-title"><Text bold>{CR_FORM_TITLES[openForm]}</Text></Box>
+          <Box key="cr-form" flexDirection="column" marginTop={2} rowGap="xs">
+            <Box key="cr-f-title"><Text color={MUTED} size="caption" weight="semibold">{CR_FORM_TITLES[openForm]}</Text></Box>
             {openForm === 'park' ? [field('who', 'Waiting on'), field('what', 'Expecting')] : null}
             {openForm === 'note' ? [field('text', 'Text'), field('close', 'Close when')] : null}
             {openForm === 'handoff' ? [field('text', 'Text'), field('folder', 'Folder')] : null}
             {field('when', 'When', reviewHint)}
-            <Box key="cr-f-actions" flexDirection="row" alignItems="center" columnGap={1}>
-              {openForm === 'park' ? (
-                <Select
-                  key="cr-f-mode"
-                  label="Mode"
-                  value={fields.mode}
-                  options={CR_MODES}
-                  onSelect={v => void update($, crFields, f => ({ ...f, mode: CR_MODES.find(m => m.value === v)?.value ?? 'remind' }))}
-                />
-              ) : null}
+            {openForm === 'park'
+              ? row(
+                  'mode',
+                  'Mode',
+                  <Select
+                    key="cr-f-mode"
+                    value={fields.mode}
+                    options={CR_MODES}
+                    onSelect={v => void update($, crFields, f => ({ ...f, mode: CR_MODES.find(m => m.value === v)?.value ?? 'remind' }))}
+                  />,
+                  false,
+                )
+              : null}
+            <Box key="cr-f-actions" flexDirection="row" alignItems="center" columnGap={1} marginLeft={CR_LABEL_W}>
               <Button key="cr-save" label="Save" onPress={() => void saveCr($, crState)} />
               <Button key="cr-cancel" label="Cancel" onPress={() => void closeCrForm($)} />
             </Box>

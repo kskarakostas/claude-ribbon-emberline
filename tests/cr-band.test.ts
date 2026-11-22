@@ -496,6 +496,45 @@ test('pressing Note while Park is open switches forms', async ($, on) => {
   await band.unmount()
 })
 
+test('each form: spaced from the group, a caption heading, one label column, a field column, Save and Cancel on their own row', async ($, on) => {
+  type El = Exclude<Drawn, string | null | undefined>
+  await start($, on)
+  const band = await mount($, 'desktop')
+  const forms = [
+    { button: 'cr-park', title: 'PARK THIS SESSION', fields: [['who', 'Waiting on'], ['what', 'Expecting'], ['when', 'When'], ['mode', 'Mode']] },
+    { button: 'cr-note', title: 'NOTE TO SELF', fields: [['text', 'Text'], ['close', 'Close when'], ['when', 'When']] },
+    { button: 'cr-handoff', title: 'HAND OFF TO A NEW SESSION', fields: [['text', 'Text'], ['folder', 'Folder'], ['when', 'When']] },
+  ]
+  const labelWidths = new Set<unknown>()
+  for (const { button, title, fields } of forms) {
+    await band.press({ key: button })
+    const form = (await band.find({ key: 'cr-form' })) as El
+    expect(form.props).toMatchObject({ flexDirection: 'column', marginTop: 2, rowGap: 'xs' })
+    expect(((await band.find({ key: 'cr-f-title' })) as El).children?.[0]).toMatchObject({ type: 'Text', props: { color: MUTED, size: 'caption', weight: 'semibold' }, children: [title] })
+    // Rows in order, each a label of one fixed width, then the field in a column that grows, the row capped at two thirds.
+    expect(keysIn(form).filter(k => k.startsWith('cr-r-'))).toEqual(fields.map(([name]) => `cr-r-${name}`))
+    for (const [name, label] of fields) {
+      const row = (await band.find({ key: `cr-r-${name}` })) as El
+      expect(row.props).toMatchObject({ flexDirection: 'row', alignItems: 'center', width: '66%' })
+      const [labelBox, fieldBox] = (row.children ?? []) as El[]
+      labelWidths.add(labelBox!.props?.width)
+      expect(labelBox!.props).toMatchObject({ flexShrink: 0 })
+      expect(labelBox!.children?.[0]).toMatchObject({ type: 'Text', props: { color: MUTED }, children: [label] })
+      expect(fieldBox!.props).toMatchObject({ flexGrow: 1 })
+      expect(keysIn(fieldBox)).toContain(`cr-f-${name}`)
+    }
+    // Save and Cancel under the fields, indented to the field column.
+    const actions = (await band.find({ key: 'cr-f-actions' })) as El
+    expect(keysIn(actions)).toEqual(['cr-f-actions', 'cr-save', 'cr-cancel'])
+    expect(actions.props?.marginLeft).toBe([...labelWidths][0])
+    expect(keysIn(form).at(-3)).toBe('cr-f-actions')
+  }
+  // One label width across every row of every form, wide enough for "Waiting on" and "Close when".
+  expect(labelWidths.size).toBe(1)
+  expect([...labelWidths][0]).toBeGreaterThanOrEqual('Waiting on'.length + 1)
+  await band.unmount()
+})
+
 test('a past date is refused by the ledger and its error toasted', async ($, on) => {
   const { runs, toasts, clock } = await start($, on, { ledger: () => fail('wake_at is in the past: 2020-01-01T09:00:00+02:00') })
   const band = await mount($, 'desktop')
@@ -673,7 +712,7 @@ test('a rejected queue reopens the form with its text and a toast', async ($, on
   expect(toasts[0]).toBe(QUEUED)
   expect(toasts.length).toBe(2)
   expect(toasts.at(-1)).toMatch(/^Not sent: \S/)
-  expect((await band.find({ key: 'cr-f-title' }))?.text).toBe('Hand off to a new session')
+  expect((await band.find({ key: 'cr-f-title' }))?.text).toBe('HAND OFF TO A NEW SESSION')
   expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('finish the CSV export')
   expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('Tue 09:00')
   await band.unmount()
@@ -699,7 +738,7 @@ test('a rejected queue after a Note was saved meanwhile reopens the form with th
   release()
   await clock.settle()
   expect(toasts.at(-1)).toMatch(/^Not sent: \S/)
-  expect((await band.find({ key: 'cr-f-title' }))?.text).toBe('Hand off to a new session')
+  expect((await band.find({ key: 'cr-f-title' }))?.text).toBe('HAND OFF TO A NEW SESSION')
   expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('finish the CSV export')
   expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('Tue 09:00')
   expect((await band.find({ key: 'cr-f-folder' }))?.text).toBe(ROOT)
