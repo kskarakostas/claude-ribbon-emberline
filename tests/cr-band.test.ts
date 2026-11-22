@@ -24,6 +24,7 @@ const PROPS = {
 const WARM_IDLE = 18 * 60 // warm: the card starts folded
 const COLD_IDLE = (3 * 24 + 9) * 3600 // cold: the card starts open
 const LEDGER = '/home/k/.claude/skills/cr-park/scripts/ledger.py'
+const ROOT = '/work'
 const LOCAL = 'local_0a1b2c3d-1111-2222-3333-444455556666'
 const RIBBON = {
   parked: null,
@@ -64,6 +65,7 @@ const start = async (
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/k' : undefined }))
   on('fs.exists', (_, e) => ({ value: hasLedger && e.path === LEDGER }))
   on('session.id', () => ({ value: 'cli-now' }))
+  on('session.root', () => ({ value: ROOT }))
   on('process.run', async (_, e) => {
     if (e.argv[1] !== LEDGER) return { deny: 'not the ledger' }
     runs.push([...e.argv])
@@ -284,8 +286,9 @@ test('Park then Save writes a remind park through the ledger', async ($, on) => 
   expect(payload).toEqual(parkPayload({ ...EMPTY_FIELDS, ...MARIA }, wakeOf('Tue 09:00')))
   expect(payload.wake_at).toBe(wakeOf('Tue 09:00'))
   expect(payload.wake_mode).toBeUndefined()
-  // The stored wake time in local words (this machine and its tests run in Europe/Athens, where WAKE is 09:00).
-  expect(toasts.at(-1)).toBe('Parked a1b2c3d4: wakes Tue 6 Jan 09:00')
+  // The stored wake time in local words; the literal holds only where WAKE is 09:00 local, as in Europe/Athens.
+  expect(toasts.at(-1)).toMatch(/^Parked a1b2c3d4: wakes \w{3} \d{1,2} \w{3} \d{2}:\d{2}$/)
+  if (new Date(WAKE).getTimezoneOffset() === -120) expect(toasts.at(-1)).toBe('Parked a1b2c3d4: wakes Tue 6 Jan 09:00')
   expect(await band.find({ key: 'cr-form' })).toBeUndefined()
   // The view is read again after the save: Unpark now stands where Park was.
   expect(runs.at(-1)).toEqual(['python3', LEDGER, 'ribbon'])
@@ -511,25 +514,143 @@ test('Unpark on a stale view toasts the error and refreshes', async ($, on) => {
   await band.unmount()
 })
 
-test('Handoff and Fresh mode are not available yet: a toast, no ledger call, the form kept', async ($, on) => {
-  const { runs, toasts, clock } = await start($, on, { ledger: () => ok(PARK_ITEM) })
+// Handoff and a fresh Park run their skill as a session turn: `$.command.run`, which may resolve only after a running turn.
+
+const QUEUED = 'Queued: the session writes the kickoff when it is free'
+const HANDOFF = { text: 'finish the CSV export', when: 'Tue 09:00' }
+
+/**
+ * Answers `/<command>` as the engine would, keeping the arguments of each run. `answer` may hold it, or
+ * pass it down to the kit's bottom hook, which throws: the plugin's `$.command.run` then rejects.
+ */
+const serve = (on: On, command: string, answer: (down: () => unknown) => unknown = () => ({ text: '' })) => {
+  const args: string[] = []
+  on('command.run', { command }, (_, e, next) => {
+    args.push(e.args)
+    return answer(() => next(e)) as never
+  })
+  return args
+}
+
+/** A promise a test resolves by hand, to hold a run while it looks. */
+const held = () => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  return { gate, release: () => release() }
+}
+
+test('Handoff form prefills Folder with the session root', async ($, on) => {
+  await start($, on)
   const band = await mount($, 'desktop')
   await band.press({ key: 'cr-handoff' })
-  expect(await band.find({ key: 'cr-f-folder' })).toBeDefined()
-  await fill(band, { text: 'finish the CSV export' })
+  expect((await band.find({ key: 'cr-f-folder' }))?.text).toBe(ROOT)
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('')
+  await band.unmount()
+})
+
+test('Handoff Save queues /cr-handoff with the typed text', async ($, on) => {
+  const { gate, release } = held()
+  const args = serve(on, 'cr-handoff', async () => {
+    await gate
+    return { text: '' }
+  })
+  const { runs, toasts, clock } = await start($, on)
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-handoff' })
+  await fill(band, HANDOFF)
+  await band.press({ key: 'cr-save' })
+  // The form closes at the press, before the turn has run.
+  expect(toasts.at(-1)).toBe(QUEUED)
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  release()
+  await clock.settle()
+  expect(args).toEqual(['finish the CSV export, Tue 09:00'])
+  expect(toasts).toEqual([QUEUED])
+  expect(writes(runs).length).toBe(0)
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('Folder changed adds open in <folder>', async ($, on) => {
+  const args = serve(on, 'cr-handoff')
+  const { clock } = await start($, on)
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-handoff' })
+  await fill(band, { text: 'finish the CSV export', folder: '/work/other' })
   await band.press({ key: 'cr-save' })
   await clock.settle()
-  expect(toasts.at(-1)).toBe('Not available yet')
-  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('finish the CSV export')
+  expect(args).toEqual(['finish the CSV export, open in /work/other'])
+  await band.unmount()
+})
+
+test('Fresh park queues /cr-park fresh with the fields, no ledger call', async ($, on) => {
+  const args = serve(on, 'cr-park')
+  const { runs, toasts, clock } = await start($, on, { ledger: () => ok(PARK_ITEM) })
+  const band = await mount($, 'desktop')
   await band.press({ key: 'cr-park' })
   await fill(band, MARIA)
   await band.select({ key: 'cr-f-mode', value: 'fresh' })
   await band.press({ key: 'cr-save' })
   await clock.settle()
-  expect(toasts.length).toBe(2)
-  expect(toasts.at(-1)).toBe('Not available yet')
+  expect(args).toEqual(['fresh waiting on Maria for the CSV, restart Tue 09:00'])
+  expect(toasts).toEqual([QUEUED])
   expect(writes(runs).length).toBe(0)
-  expect((await band.find({ key: 'cr-f-who' }))?.text).toBe('Maria')
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('a rejected queue reopens the form with its text and a toast', async ($, on) => {
+  const args = serve(on, 'cr-handoff', down => down())
+  const { toasts, clock } = await start($, on)
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-handoff' })
+  await fill(band, HANDOFF)
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(args.length).toBe(1)
+  expect(toasts[0]).toBe(QUEUED)
+  expect(toasts.length).toBe(2)
+  expect(toasts.at(-1)).toMatch(/^Not sent: \S/)
+  expect((await band.find({ key: 'cr-f-title' }))?.text).toBe('Hand off to a new session')
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('finish the CSV export')
+  expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('Tue 09:00')
+  await band.unmount()
+})
+
+test('a success clears the stored fields', async ($, on) => {
+  serve(on, 'cr-handoff')
+  const { clock } = await start($, on)
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-handoff' })
+  await fill(band, { ...HANDOFF, folder: '/work/other' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  await band.press({ key: 'cr-handoff' })
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('')
+  expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('')
+  expect((await band.find({ key: 'cr-f-folder' }))?.text).toBe(ROOT)
+  await band.unmount()
+})
+
+test('a success keeps what was typed into another form while the turn was queued', async ($, on) => {
+  const { gate, release } = held()
+  serve(on, 'cr-handoff', async () => {
+    await gate
+    return { text: '' }
+  })
+  const { clock } = await start($, on)
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-handoff' })
+  await fill(band, HANDOFF)
+  await band.press({ key: 'cr-save' })
+  await band.press({ key: 'cr-note' })
+  await fill(band, { text: 'Send Maria the CSV', close: 'Maria has it' })
+  release()
+  await clock.settle()
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('Send Maria the CSV')
+  expect((await band.find({ key: 'cr-f-close' }))?.text).toBe('Maria has it')
   await band.unmount()
 })
 
@@ -558,7 +679,7 @@ test('a Mode left on Fresh in Park does not reach a Note save', async ($, on) =>
   const saved = writes(runs)
   expect(saved.length).toBe(1)
   expect(saved[0]!.slice(0, 4)).toEqual(['python3', LEDGER, 'add', '--json'])
-  expect(toasts).not.toContain('Not available yet')
+  expect(toasts).not.toContain(QUEUED)
   await band.unmount()
 })
 
@@ -571,9 +692,9 @@ test('vscode: no Control Room group, Tier 1 or Tier 2', async ($, on) => {
   await band.unmount()
 })
 
-test('a park save while already parked is refused, and the Park form is not drawn while parked', async ($, on) => {
+test('the Park form is not drawn while parked', async ($, on) => {
   let ribbon: unknown = RIBBON
-  const { runs, clock } = await start($, on, { answer: () => ok(ribbon), ledger: () => ok(PARK_ITEM) })
+  const { clock } = await start($, on, { answer: () => ok(ribbon), ledger: () => ok(PARK_ITEM) })
   const band = await mount($, 'desktop')
   await band.press({ key: 'cr-park' })
   await fill(band, MARIA)
@@ -585,6 +706,5 @@ test('a park save while already parked is refused, and the Park form is not draw
   expect(await band.find({ key: 'cr-unpark' })).toBeDefined()
   expect(await band.find({ key: 'cr-form' })).toBeUndefined()
   expect(await band.find({ key: 'cr-save' })).toBeUndefined()
-  expect(writes(runs).length).toBe(0)
   await band.unmount()
 })

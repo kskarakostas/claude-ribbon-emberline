@@ -7,7 +7,7 @@ import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
 import { elapsedShare, noteReading, runOutAt } from './pace'
-import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, ledgerOutcome, missingField, notePayload, parkPayload, parseWhen, statusLine, toCrView } from './cr'
+import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshParkArgs, handoffArgs, ledgerOutcome, missingField, notePayload, parkPayload, parseWhen, statusLine, toCrView } from './cr'
 import type { AgentRun, AgentStatus, BackgroundRun, CacheFacts, ContextMix, CrFields, CrForm, CrMode, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
 import {
   ACCENT, EMPTY, ERROR, HUE, INK, MUTED, ROBO_SIZE, TEXT, ticksSvg, tok, TTL_MS, WARN, WORD,
@@ -124,10 +124,37 @@ const savedText = (form: CrForm, item: Record<string, unknown>): string => {
   return form === 'park' ? `Parked ${id}: ${wakes}` : `Note ${id} saved: ${wakes}`
 }
 
+/** Opens Handoff with Folder prefilled with the session's folder, unless the fields already hold one. */
+const openHandoff = async ($: EngineInterface): Promise<void> => {
+  const root = await $.session.root().catch(() => '')
+  await update($, crFields, f => (f.folder === '' ? { ...f, folder: root } : f))
+  await update($, crForm, () => 'handoff')
+}
+
+const CR_QUEUED = 'Queued: the session writes the kickoff when it is free'
+const sameFields = (a: CrFields, b: CrFields): boolean => (Object.keys(a) as (keyof CrFields)[]).every(k => a[k] === b[k])
+
 /**
- * Saves the open form with no model turn: Park (remind or fire) through `ledger.py park`, Note through
- * `ledger.py add`. A missing field or a When it cannot read refuses before any run. On success the form
- * closes and its fields clear; on any failure the toast says why and the form keeps everything.
+ * Runs `/cr-handoff` or `/cr-park` as if typed. It may resolve only after a whole running turn, so the
+ * form closed at the press and its fields stayed stored. A success clears them, unless they were changed
+ * since (another form typed into meanwhile); a rejection opens the form again, unless another is open,
+ * and says why.
+ */
+const queueTurn = async ($: EngineInterface, form: CrForm, sent: CrFields, run: { command: string; args: string }): Promise<void> => {
+  try {
+    await $.command.run(run)
+    await update($, crFields, f => (sameFields(f, sent) ? { ...EMPTY_FIELDS } : f))
+  } catch (err) {
+    await update($, crForm, open => open ?? form)
+    $.ui.toast(`Not sent: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+/**
+ * Saves the open form. Park (remind or fire) and Note take no model turn: `ledger.py park` and
+ * `ledger.py add`; on success the form closes and its fields clear, on any failure the toast says why and
+ * the form keeps everything. Handoff and a fresh Park run their skill as a session turn (`queueTurn`).
+ * A missing field or a When it cannot read refuses before any run.
  */
 const saveCr = async ($: EngineInterface): Promise<void> => {
   if (crBusy) return
@@ -142,9 +169,15 @@ const saveCr = async ($: EngineInterface): Promise<void> => {
     if (missing !== null) return $.ui.toast(`Not saved: ${missing} is required`)
     const when = parseWhen(f.when, await $.clock.now())
     if ('error' in when) return $.ui.toast(`Not saved: ${when.error}`)
-    // shortcut: Handoff and a fresh Park take a session turn, wired in Task 6; until then they say so and keep the form.
     // Mode stays in the fields across forms, so it counts only for Park.
-    if (form === 'handoff' || (form === 'park' && f.mode === 'fresh')) return $.ui.toast('Not available yet')
+    if (form === 'handoff' || (form === 'park' && f.mode === 'fresh')) {
+      const run = form === 'handoff' ? { command: 'cr-handoff', args: handoffArgs(f, await $.session.root().catch(() => '')) } : { command: 'cr-park', args: freshParkArgs(f) }
+      await update($, crForm, () => null)
+      $.ui.toast(CR_QUEUED)
+      // Not awaited: the run may wait out a whole turn, and Save stays free for the other forms meanwhile.
+      void queueTurn($, form, f, run)
+      return
+    }
     const payload = form === 'park' ? ['park', '--json', JSON.stringify(parkPayload(f, when.wakeAt))] : ['add', '--json', JSON.stringify(notePayload(f, when.wakeAt))]
     const outcome = await ledgerCall($, payload)
     if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
@@ -1531,7 +1564,7 @@ export const register: Register = (on, options) => {
       const warnValue = WARN_PICKS.includes(warnSet) ? warnSet : String(DEFAULT_WARN_MIN)
       const autoValue = WARM_PICKS.includes(autoSet) ? autoSet : 'off'
       const shown = await read($, version)
-      // The spec's surfaces, said here although the band is raised on neither VS Code nor the terminal: Tier 2 on desktop and mobile.
+      // The spec's surfaces, said here although AbovePrompt is not raised on VS Code and the terminal draws no card: Tier 2 on desktop and mobile.
       const cr = e.surface === 'desktop' || e.surface === 'mobile' ? await read($, crView) : null
       const crLine = cr ? statusLine(cr) : ''
       const crBadge = cr ? badgeText(cr) : null
@@ -1549,7 +1582,7 @@ export const register: Register = (on, options) => {
             ? <Button key="cr-unpark" label="Unpark" onPress={() => void unparkCr($)} />
             : <Button key="cr-park" label="Park" onPress={() => void update($, crForm, () => 'park')} />}
           <Button key="cr-note" label="Note" onPress={() => void update($, crForm, () => 'note')} />
-          <Button key="cr-handoff" label="Handoff" onPress={() => void update($, crForm, () => 'handoff')} />
+          <Button key="cr-handoff" label="Handoff" onPress={() => void openHandoff($)} />
         </Box>
       ) : null
       let crFormRow = null
