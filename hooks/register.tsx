@@ -7,7 +7,8 @@ import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
 import { elapsedShare, noteReading, runOutAt } from './pace'
-import type { AgentRun, AgentStatus, BackgroundRun, CacheFacts, ContextMix, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
+import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, crLink, statusLine, toCrView } from './cr'
+import type { AgentRun, AgentStatus, BackgroundRun, CacheFacts, ContextMix, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
 import {
   ACCENT, EMPTY, ERROR, HUE, INK, MUTED, ROBO_SIZE, TEXT, ticksSvg, tok, TTL_MS, WARN, WORD,
   cardSvg, chipSvg, familyOf, FLAME_H, FLAME_W, flameSvg, fmtClock, fmtIdle, fmtWhen, pricesSvg, HIT_LOW_AT, HITS_MAX, kindOf, nextCost, roboSvg, usageColour, usd,
@@ -64,6 +65,26 @@ const pace = atom({ plugin: 'emberline', key: 'pace' } as const, {} as PaceLog)
 const PACE_LOG = 'paceLog'
 /** The version plugin.json declares, for the card; null until read, or when it cannot be. */
 const version = atom({ plugin: 'emberline', key: 'version' } as const, null as string | null)
+
+/** This session's Control Room state, as the ledger's `ribbon` last answered; null hides the group. */
+const crView = atom({ plugin: 'emberline', key: 'crView' } as const, null as CrView | null)
+/** The ledger's path, set from HOME at the session's start; empty while HOME is unknown. */
+let crLedger = ''
+
+/**
+ * Asks the Control Room ledger for this session's state. Null when the ledger is not there, the run
+ * fails or rejects (an older ledger exits 2 on `ribbon`), or the answer is not a view. Never awaited where
+ * a session's start or a drawing waits: one run takes about half a second.
+ */
+const refreshCr = async ($: EngineInterface): Promise<void> => {
+  const view = await (async () => {
+    if (crLedger === '' || !(await $.fs.exists(crLedger))) return null
+    // The ledger knows the calling session only by this variable; the session's own id stays current past /clear.
+    const r = await $.process.run(['python3', crLedger, 'ribbon'], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
+    return r.exitCode === 0 ? toCrView(r.stdout) : null
+  })().catch(() => null)
+  await update($, crView, () => view)
+}
 
 /** Reads the version from the manifest, once a session: a render may not read files or write state. */
 const noteVersion = async ($: EngineInterface): Promise<void> => {
@@ -724,6 +745,11 @@ export const register: Register = (on, options) => {
     await $.command.register({ name: 'keep-warm', description: 'Keep this idle session\'s cache warm: 1h to 12h, until HH:MM, off, ping, or status' }).catch(() => null)
     // Not awaited: a file hook that stalls must not hold up the session's start. Without it the card shows no version.
     void noteVersion($).catch(() => null)
+    const home = await $.env.get('HOME').catch(() => undefined)
+    crLedger = home ? `${home}${CR_LEDGER_REL}` : ''
+    // Not awaited either: the ledger takes about half a second. Then every 5 minutes, as the Control Room pane reads.
+    void refreshCr($).catch(() => null)
+    $.clock.every(CR_REFRESH_MS, () => refreshCr($).catch(() => null))
     return next(e)
   })
 
@@ -920,6 +946,7 @@ export const register: Register = (on, options) => {
       await update($, agents, list => list.map(a => (a.id === e.agentId ? { ...a, status, endedAt: at } : a)))
       return r
     }
+    void refreshCr($).catch(() => null)
     // The list outlives the turn, as the app's does: a turn woken by an agent sends only
     // progress. wrap_up ticks it done, a new list replaces it, /clear drops it, and so
     // does a prompt typed while nothing runs (endIdleList).
@@ -1414,6 +1441,13 @@ export const register: Register = (on, options) => {
       const warnValue = WARN_PICKS.includes(warnSet) ? warnSet : String(DEFAULT_WARN_MIN)
       const autoValue = WARM_PICKS.includes(autoSet) ? autoSet : 'off'
       const shown = await read($, version)
+      const cr = await read($, crView)
+      const crLine = cr ? statusLine(cr) : ''
+      const crBadge = cr ? badgeText(cr) : null
+      const crHref = cr ? crLink(cr.control_room) : null
+      const Link = 'Link' in ui ? ui.Link : null
+      const crStatus = crLine !== '' ? <Text key="cr-status" color={MUTED}>{crLine}</Text> : null
+      const crDue = crBadge === null ? null : Link && crHref ? <Link key="cr-due" href={crHref} label={crBadge} /> : <Text key="cr-due">{crBadge}</Text>
       card = (
         <Box key="card" flexDirection="column" paddingX={1}>
           <Box key="context-row" flexDirection="row" alignItems="center">
@@ -1434,6 +1468,9 @@ export const register: Register = (on, options) => {
                 {choice('set-warn', 'Warn', warnValue, WARN_PICKS, v => (v === 'off' ? 'off' : `${v}m`), v => void setOption($, 'warnMinutes', v))}
                 {choice('set-auto', 'Auto', autoValue, WARM_PICKS, v => v, v => void setOption($, 'autoKeepWarm', v))}
                 {shown ? <Text key="version" color={MUTED}>{`v${shown}`}</Text> : null}
+                {cr ? <Text key="cr-head">Control Room</Text> : null}
+                {crStatus}
+                {crDue}
               </Box>
             ) : null}
           </Box>
@@ -1445,6 +1482,8 @@ export const register: Register = (on, options) => {
               {choice('set-warn', 'Warn', warnValue, WARN_PICKS, v => (v === 'off' ? 'off' : `${v}m`), v => void setOption($, 'warnMinutes', v))}
               {choice('set-auto', 'Auto', autoValue, WARM_PICKS, v => v, v => void setOption($, 'autoKeepWarm', v))}
               {shown ? <Text key="version" color={MUTED}>{`v${shown}`}</Text> : null}
+              {crStatus}
+              {crDue}
             </Box>
           )}
         </Box>
