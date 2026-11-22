@@ -496,42 +496,63 @@ test('pressing Note while Park is open switches forms', async ($, on) => {
   await band.unmount()
 })
 
-test('each form: spaced from the group, a caption heading, one label column, a field column, Save and Cancel on their own row', async ($, on) => {
+test('each form: compact, three field rows in one label column, Mode and Save and Cancel beside them, the open form marked on its button', async ($, on) => {
   type El = Exclude<Drawn, string | null | undefined>
   await start($, on)
   const band = await mount($, 'desktop')
   const forms = [
-    { button: 'cr-park', title: 'PARK THIS SESSION', fields: [['who', 'Waiting on'], ['what', 'Expecting'], ['when', 'When'], ['mode', 'Mode']] },
-    { button: 'cr-note', title: 'NOTE TO SELF', fields: [['text', 'Text'], ['close', 'Close when'], ['when', 'When']] },
-    { button: 'cr-handoff', title: 'HAND OFF TO A NEW SESSION', fields: [['text', 'Text'], ['folder', 'Folder'], ['when', 'When']] },
+    { button: 'cr-park', fields: [['who', 'Waiting on'], ['what', 'Expecting'], ['when', 'When']], side: ['cr-side', 'cr-f-mode', 'cr-f-actions', 'cr-save', 'cr-cancel'] },
+    { button: 'cr-note', fields: [['text', 'Text'], ['close', 'Close when'], ['when', 'When']], side: ['cr-side', 'cr-f-actions', 'cr-save', 'cr-cancel'] },
+    { button: 'cr-handoff', fields: [['text', 'Text'], ['folder', 'Folder'], ['when', 'When']], side: ['cr-side', 'cr-f-actions', 'cr-save', 'cr-cancel'] },
   ]
   const labelWidths = new Set<unknown>()
-  for (const { button, title, fields } of forms) {
+  for (const { button, fields, side } of forms) {
     await band.press({ key: button })
+    // The open form is marked on its button; no heading row takes height in the band.
+    for (const other of ['cr-park', 'cr-note', 'cr-handoff']) {
+      expect((await band.find({ key: other }))?.props.variant).toBe(other === button ? 'primary' : undefined)
+    }
+    expect(await band.find({ key: 'cr-f-title' })).toBeUndefined()
+    // Two columns side by side, as close under the group as the group is under the card, no gap between rows.
     const form = (await band.find({ key: 'cr-form' })) as El
-    expect(form.props).toMatchObject({ flexDirection: 'column', marginTop: 2, rowGap: 'xs' })
-    expect(((await band.find({ key: 'cr-f-title' })) as El).children?.[0]).toMatchObject({ type: 'Text', props: { color: MUTED, size: 'caption', weight: 'semibold' }, children: [title] })
-    // Rows in order, each a label of one fixed width, then the field in a column that grows, the row capped at two thirds.
-    expect(keysIn(form).filter(k => k.startsWith('cr-r-'))).toEqual(fields.map(([name]) => `cr-r-${name}`))
+    expect(form.props).toMatchObject({ flexDirection: 'row', alignItems: 'flex-start', marginTop: 1 })
+    expect(form.props?.rowGap).toBeUndefined()
+    expect(((form.children ?? []) as El[]).map(c => c.props?.key)).toEqual(['cr-fields', 'cr-side'])
+    const column = (await band.find({ key: 'cr-fields' })) as El
+    expect(column.props).toMatchObject({ flexDirection: 'column' })
+    expect(column.props?.rowGap).toBeUndefined()
+    // Not grown, so Mode and Save stay next to the fields: the desktop draws an Input at its own width.
+    expect(column.props?.flexGrow).toBeUndefined()
+    // Exactly three rows, each a label of one fixed width, then the field in a Box that grows.
+    expect(keysIn(column).filter(k => k.startsWith('cr-r-'))).toEqual(fields.map(([name]) => `cr-r-${name}`))
     for (const [name, label] of fields) {
       const row = (await band.find({ key: `cr-r-${name}` })) as El
-      expect(row.props).toMatchObject({ flexDirection: 'row', alignItems: 'center', width: '66%' })
+      expect(row.props).toMatchObject({ flexDirection: 'row', alignItems: 'center' })
       const [labelBox, fieldBox] = (row.children ?? []) as El[]
       labelWidths.add(labelBox!.props?.width)
       expect(labelBox!.props).toMatchObject({ flexShrink: 0 })
       expect(labelBox!.children?.[0]).toMatchObject({ type: 'Text', props: { color: MUTED }, children: [label] })
       expect(fieldBox!.props).toMatchObject({ flexGrow: 1 })
-      expect(keysIn(fieldBox)).toContain(`cr-f-${name}`)
+      expect(keysIn(fieldBox)).toEqual([`cr-c-${name}`, `cr-f-${name}`])
     }
-    // Save and Cancel under the fields, indented to the field column.
-    const actions = (await band.find({ key: 'cr-f-actions' })) as El
-    expect(keysIn(actions)).toEqual(['cr-f-actions', 'cr-save', 'cr-cancel'])
-    expect(actions.props?.marginLeft).toBe([...labelWidths][0])
-    expect(keysIn(form).at(-3)).toBe('cr-f-actions')
+    // Beside the fields: for Park the Mode picker, then Save and Cancel in one row; else Save and Cancel alone.
+    expect(keysIn((await band.find({ key: 'cr-side' })) as El)).toEqual(side)
+    expect(((await band.find({ key: 'cr-f-actions' })) as El).props).toMatchObject({ flexDirection: 'row' })
   }
   // One label width across every row of every form, wide enough for "Waiting on" and "Close when".
   expect(labelWidths.size).toBe(1)
   expect([...labelWidths][0]).toBeGreaterThanOrEqual('Waiting on'.length + 1)
+  await band.unmount()
+})
+
+test('the Mode picker keeps its own label, and no button is marked once the form closes', async ($, on) => {
+  await start($, on)
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  expect((await band.find({ key: 'cr-f-mode' }))?.props.label).toBe('Mode')
+  await band.press({ key: 'cr-cancel' })
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  for (const key of ['cr-park', 'cr-note', 'cr-handoff']) expect((await band.find({ key }))?.props.variant).toBeUndefined()
   await band.unmount()
 })
 
@@ -712,7 +733,7 @@ test('a rejected queue reopens the form with its text and a toast', async ($, on
   expect(toasts[0]).toBe(QUEUED)
   expect(toasts.length).toBe(2)
   expect(toasts.at(-1)).toMatch(/^Not sent: \S/)
-  expect((await band.find({ key: 'cr-f-title' }))?.text).toBe('HAND OFF TO A NEW SESSION')
+  expect((await band.find({ key: 'cr-handoff' }))?.props.variant).toBe('primary')
   expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('finish the CSV export')
   expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('Tue 09:00')
   await band.unmount()
@@ -738,7 +759,7 @@ test('a rejected queue after a Note was saved meanwhile reopens the form with th
   release()
   await clock.settle()
   expect(toasts.at(-1)).toMatch(/^Not sent: \S/)
-  expect((await band.find({ key: 'cr-f-title' }))?.text).toBe('HAND OFF TO A NEW SESSION')
+  expect((await band.find({ key: 'cr-handoff' }))?.props.variant).toBe('primary')
   expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('finish the CSV export')
   expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('Tue 09:00')
   expect((await band.find({ key: 'cr-f-folder' }))?.text).toBe(ROOT)
