@@ -1624,7 +1624,7 @@ export const register: Register = (on, options) => {
         // (Park) and Save and Cancel. The label is a Text, not the field's own `label`, which draws at the
         // label's own width. Enter saves like Save; a submit reaches only onSubmit, so it keeps the field's text first.
         const field = (name: CrTextField, label: string, placeholder?: string) => (
-          <Box key={`cr-r-${name}`} flexDirection="row" alignItems="center">
+          <Box key={`cr-r-${name}`} flexDirection="row" alignItems="center" columnGap={1}>
             <Box key={`cr-l-${name}`} width={CR_LABEL_W} flexShrink={0}><Text color={MUTED}>{label}</Text></Box>
             <Box key={`cr-c-${name}`} flexDirection="column" alignItems="stretch" flexGrow={1}>
               <Input
@@ -1639,16 +1639,20 @@ export const register: Register = (on, options) => {
         )
         const reviewHint = openForm === 'handoff' ? undefined : 'empty: review reminder'
         crFormRow = (
-          <Box key="cr-form" flexDirection="row" alignItems="flex-start" columnGap={2} marginTop={1}>
+          // Stretched, so the right column is as tall as the fields and can spread its contents down them.
+          <Box key="cr-form" flexDirection="row" alignItems="stretch" columnGap={3} marginTop={1}>
             {/* Not grown: the desktop draws an Input at its own width (the 1.8.3 live check: a stretched, grown Box
-                left it a third of the card), so a grown column would push Mode and Save to the card's far edge. */}
-            <Box key="cr-fields" flexDirection="column">
+                left it a third of the card), so a grown column would push Mode and Save to the card's far edge.
+                The smallest step between the rows, so the fields do not touch without the form growing much. */}
+            <Box key="cr-fields" flexDirection="column" rowGap="xs">
               {openForm === 'park' ? [field('who', 'Waiting on'), field('what', 'Expecting')] : null}
               {openForm === 'note' ? [field('text', 'Text'), field('close', 'Close when')] : null}
               {openForm === 'handoff' ? [field('text', 'Text'), field('folder', 'Folder')] : null}
               {field('when', 'When', reviewHint)}
             </Box>
-            <Box key="cr-side" flexDirection="column" alignItems="flex-start" flexShrink={0}>
+            {/* Mode at the first field row, Save and Cancel at the last (a Button is taller than a field row, so
+                beside the middle row they spilled into the next); alone, Save and Cancel sit at the first. */}
+            <Box key="cr-side" flexDirection="column" justifyContent="space-between" alignItems="flex-start" flexShrink={0}>
               {openForm === 'park' ? (
                 <Select
                   key="cr-f-mode"

@@ -513,21 +513,22 @@ test('each form: compact, three field rows in one label column, Mode and Save an
       expect((await band.find({ key: other }))?.props.variant).toBe(other === button ? 'primary' : undefined)
     }
     expect(await band.find({ key: 'cr-f-title' })).toBeUndefined()
-    // Two columns side by side, as close under the group as the group is under the card, no gap between rows.
+    // Two columns side by side, 3 cells apart, as close under the group as the group is under the card; the right
+    // column as tall as the fields, so it can spread its contents down them.
     const form = (await band.find({ key: 'cr-form' })) as El
-    expect(form.props).toMatchObject({ flexDirection: 'row', alignItems: 'flex-start', marginTop: 1 })
+    expect(form.props).toMatchObject({ flexDirection: 'row', alignItems: 'stretch', columnGap: 3, marginTop: 1 })
     expect(form.props?.rowGap).toBeUndefined()
     expect(((form.children ?? []) as El[]).map(c => c.props?.key)).toEqual(['cr-fields', 'cr-side'])
+    // The smallest step between the field rows, so they do not touch.
     const column = (await band.find({ key: 'cr-fields' })) as El
-    expect(column.props).toMatchObject({ flexDirection: 'column' })
-    expect(column.props?.rowGap).toBeUndefined()
+    expect(column.props).toMatchObject({ flexDirection: 'column', rowGap: 'xs' })
     // Not grown, so Mode and Save stay next to the fields: the desktop draws an Input at its own width.
     expect(column.props?.flexGrow).toBeUndefined()
     // Exactly three rows, each a label of one fixed width, then the field in a Box that grows.
     expect(keysIn(column).filter(k => k.startsWith('cr-r-'))).toEqual(fields.map(([name]) => `cr-r-${name}`))
     for (const [name, label] of fields) {
       const row = (await band.find({ key: `cr-r-${name}` })) as El
-      expect(row.props).toMatchObject({ flexDirection: 'row', alignItems: 'center' })
+      expect(row.props).toMatchObject({ flexDirection: 'row', alignItems: 'center', columnGap: 1 })
       const [labelBox, fieldBox] = (row.children ?? []) as El[]
       labelWidths.add(labelBox!.props?.width)
       expect(labelBox!.props).toMatchObject({ flexShrink: 0 })
@@ -535,9 +536,12 @@ test('each form: compact, three field rows in one label column, Mode and Save an
       expect(fieldBox!.props).toMatchObject({ flexGrow: 1 })
       expect(keysIn(fieldBox)).toEqual([`cr-c-${name}`, `cr-f-${name}`])
     }
-    // Beside the fields: for Park the Mode picker, then Save and Cancel in one row; else Save and Cancel alone.
-    expect(keysIn((await band.find({ key: 'cr-side' })) as El)).toEqual(side)
-    expect(((await band.find({ key: 'cr-f-actions' })) as El).props).toMatchObject({ flexDirection: 'row' })
+    // Beside the fields: for Park the Mode picker at the first row and Save and Cancel at the last, the middle
+    // row free; else Save and Cancel alone. A gap between Save and Cancel.
+    const sideBox = (await band.find({ key: 'cr-side' })) as El
+    expect(keysIn(sideBox)).toEqual(side)
+    expect(sideBox.props).toMatchObject({ flexDirection: 'column', justifyContent: 'space-between' })
+    expect(((await band.find({ key: 'cr-f-actions' })) as El).props).toMatchObject({ flexDirection: 'row', columnGap: 1 })
   }
   // One label width across every row of every form, wide enough for "Waiting on" and "Close when".
   expect(labelWidths.size).toBe(1)
