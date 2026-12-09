@@ -229,6 +229,13 @@ test('a step finishing records the move', async () => {
   expect(p?.slid).toEqual({ from: 1 / 3, at: 2_000 })
 })
 
+test('two moves at the same time are one, from where the first began', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { advance: true }, 1_000)
+  p = applyPlan(p, { advance: true }, 1_000)
+  expect(p?.slid).toEqual({ from: 0, at: 1_000 })
+})
+
 test('a change that moves nothing keeps the last move', async () => {
   let p = applyPlan(null, { items: ITEMS }, 0)
   p = applyPlan(p, { advance: true }, 1_000)

@@ -17,14 +17,14 @@ Claude's prompt cache expires an hour after the last request. Come back later an
 
 **The upper row**
 - On the desktop app, the task list as one dotted bar across the band, above the ribbon. Dots fill it to the share of steps done, sparse at the left and dense at the end. A solid pill rides the end of the fill and reads the current step's position and a label of at most two words, as `5/6 Failing tests`. Haiku writes the labels (see **Step labels**). Until they come, if they never do, or when a label does not fit the pill, the pill shows the number alone. At the bar's right, the share done as a percentage.
-- The dots twinkle while a turn, a subagent or background work runs; otherwise the bar is still. When the share done changes, as when a step finishes, the fill and the pill slide to their new place, once.
+- The dots twinkle while a turn, a subagent or background work runs; otherwise the bar is still. When a step finishes, the fill and the pill slide to their new place, once.
 - Each step owns an equal share of the bar for hovering. The tip gives the step's title and its time (finished), `running` (current) or `next` (pending).
 - Under the bar, one row: the current step's title, clipped; then what runs (below); at the right end, once a step has finished, a rough time left, as `~9m left`.
 - It shows whenever a list is open, between turns too, and for 30 seconds after the list finishes. Then the bar is green, the pill reads `Done in 18m` and the row's title reads `All 6 steps done`. Like the app's list, it lasts until the list is wrapped up (while its current step waits on a side session, the list stays for the turn that session's report wakes), replaced or cleared with `/clear`; a prompt you type does not end it.
 - Where the band is too narrow for the bar, the text row shows instead: the current step, a small bar, a step count and the time left, and `✓ All N steps done in <total>` in green when the list is finished.
 - Running subagents as one count, plus connector calls and shell commands past 5 seconds. A subagent's own calls stay inside its count.
 - Background work. A shell the main session sends to the background, or a monitor it starts, shows as soon as it starts, and a task it stops with `TaskStop` leaves at once. The full list, a subagent's work included, comes from the app when a turn or a subagent ends, so a task that finishes on its own mid-turn shows until then. More than two tasks show as a count with the oldest age.
-- It keeps to one line: what does not fit ends as `+N more`. Beside the title under the bar, or beside the narrow-band task step, it shares the line when it fits, at most a third of the band, and takes its own row below when not. With no task list it is a row of its own.
+- It keeps to one line: what does not fit ends as `+N more`. Beside the title under the bar it always shares the line, cut to a third of the band, and takes its own row below only on a very narrow band (under 36 cells). Beside the text row's step it takes its own row under 63 cells. With no task list it is a row of its own.
 
 **Step labels**
 - Each new task list sends its step titles to Haiku, once, in one request, to write the pill's labels. When the app sends a list again as the same task, only the titles with no label yet go.

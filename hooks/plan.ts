@@ -33,9 +33,9 @@ export const isShown = (plan: Plan | null, now: number): boolean =>
 const finishedAtOf = (steps: PlanStep[], prev: Plan | null, now: number): number | undefined =>
   steps.every(s => s.status === 'completed') ? (prev?.finishedAt ?? now) : undefined
 
-/** The list continuing `prev`: when the share done differs from `prev`'s it records the move, else it keeps the last one. */
+/** The list continuing `prev`: when the share done differs from `prev`'s it records the move, else it keeps the last one. Moves at the same time are one. */
 const continued = (prev: Plan, next: Plan, now: number): Plan =>
-  doneShare(next) === doneShare(prev) ? next : { ...next, slid: { from: doneShare(prev), at: now } }
+  doneShare(next) === doneShare(prev) ? next : { ...next, slid: { from: prev.slid?.at === now ? prev.slid.from : doneShare(prev), at: now } }
 
 export const applyPlan = (prev: Plan | null, value: unknown, now: number): Plan | null => {
   if (typeof value !== 'object' || value === null) return prev

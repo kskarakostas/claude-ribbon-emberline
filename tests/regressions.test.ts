@@ -1205,6 +1205,45 @@ test('the slide plays once', async ($, on) => {
   await ui.unmount()
 })
 
+// The turn's end stills the twinkle; inside the slide's second that would change the source and slide the bar again.
+const MOVES = [
+  ['a step finishing', ($: Engine) => say($, { advance: true })],
+  ['wrap_up', ($: Engine) => wrapUp($)],
+] as const
+for (const [what, move] of MOVES) {
+  test(`a turn ending right after ${what} does not replay the slide`, async ($, on) => {
+    const { clock } = await start($, on)
+    await say($, { items: ITEMS, scope: 'first_task' })
+    await move($)
+    const sourceOf = async (isWorking: boolean) => {
+      const ui = await band($, isWorking)
+      const source = String((await planBar(ui))?.props.source)
+      await ui.unmount()
+      return source
+    }
+    const before = await sourceOf(true)
+    expect(before).toContain('class="slide"')
+    await end($, 'answer')
+    expect(await sourceOf(false)).toBe(before)
+    await clock.advance(1_000)
+    const after = await sourceOf(false)
+    expect(after).toContain('class="seg"')
+    expect(after).not.toContain('class="slide"')
+    expect(after).not.toContain('@keyframes')
+  })
+}
+
+// A title with a line break, or in full-width letters, must not take a second row and push the ribbon down.
+test('the title keeps to one row', async ($, on) => {
+  await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+
+  const ui = await band($, true)
+  const title = await ui.find({ type: 'Text', text: /^Read the code$/ })
+  expect(title?.props.maxLines).toBe(1)
+  await ui.unmount()
+})
+
 test('the ribbon row is unchanged by the bar', async ($, on) => {
   await start($, on, { rateLimits: TWO as SessionRateLimit[] })
   await reply($)

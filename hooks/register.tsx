@@ -1247,7 +1247,9 @@ export const register: Register = (on, options) => {
       if (isDrawn && Svg) {
         // Interactive only on the desktop, where the frame gives each step its hover tip and may carry Outfit.
         const isFrame = e.surface === 'desktop'
-        const b = planBarSvg(shown, trackPx, isActive, { embed: isFrame, slideFrom: slideFrom(shown, now) })
+        const from = slideFrom(shown, now)
+        // It counts as moving while it slides: a turn ending then would change the source, and the bar would slide again.
+        const b = planBarSvg(shown, trackPx, isActive || from !== undefined, { embed: isFrame, slideFrom: from })
         parts = [
           <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={isFrame} />,
           <Box key="plan-pct" flexShrink={0}><Text color={MUTED}>{` ${Math.round(doneShare(shown) * 100)}%`}</Text></Box>,
@@ -1257,7 +1259,7 @@ export const register: Register = (on, options) => {
         // Its parts sit in keyed Boxes, since a Text carries no key.
         titleRow = (
           <Box key="plan-title-row" flexDirection="row" paddingX={1} columnGap={TITLE_GAP}>
-            <Box key="plan-title"><Text color={TEXT}>{clip(step ? step.content : allDone, Math.max(12, titleCells))}</Text></Box>
+            <Box key="plan-title"><Text color={TEXT} maxLines={1}>{clip(step ? step.content : allDone, Math.max(12, titleCells))}</Text></Box>
             {busyBeside ? <Box key="busy" flexShrink={0}>{busyPart}</Box> : null}
             <Box flexGrow={1} />
             {etaText ? <Box key="plan-eta" flexShrink={0}><Text color={MUTED}>{etaText}</Text></Box> : null}
