@@ -475,6 +475,19 @@ const CATEGORIES = [
 const tool = ($: Engine, name: string, agentId?: string) =>
   ($.tool.call as (e: unknown) => Promise<unknown>)({ tool: name, input: {}, agentId })
 
+// Seen 2026-12-09 in a new session's long first turn: the size was drawn, the price was not.
+test('the card prices the next message during a new session\'s first turn', async ($, on) => {
+  await start($, on)
+  await step($) // a reply, with the turn still running
+
+  const ui = await band($, true)
+  await ui.press({ key: 'cache-fold' })
+  const card = (await ui.findAll({ type: 'Svg' })).find(s => String(s.props.alt).startsWith('Cache warm'))
+  expect(String(card?.props.alt)).toContain('400k tokens cached')
+  expect(String(card?.props.source)).toContain('>$0.08 next<')
+  await ui.unmount()
+})
+
 test('the details draw what fills the context, counted without an API call', async ($, on) => {
   const { asked } = await start($, on, { categories: CATEGORIES })
   await reply($)

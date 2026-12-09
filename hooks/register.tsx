@@ -1055,7 +1055,8 @@ export const register: Register = (on, options) => {
         lastAt: startedAt,
         tokens: sent || (c?.tokens ?? 0),
         window,
-        model: c?.model ?? null,
+        // The turn's end reads the model too, but a long first turn would show no price until then.
+        model: c?.model ?? usage.model ?? e.model ?? null,
         hit,
         costUsd: c?.costUsd,
       }))
