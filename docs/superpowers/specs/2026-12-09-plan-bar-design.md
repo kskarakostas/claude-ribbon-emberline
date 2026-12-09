@@ -106,7 +106,7 @@ The approved mockup is `progress-bar-v3.html`, card B (kept in the session scrat
 - `tests/plan-art.test.ts` (new): segment count and states for a list at start, mid-way, finished; pill clamped at both ends; title clipped to the 45% cap; green on finish; animation rules present only when moving; the same inputs give the same source string at two different clock times; the narrow-band fallback.
 - `tests/plan.test.ts` also: a `continuation` re-send keeps `startedAt` and carries `spentMs` by exact title; any other `items` starts fresh.
 - `tests/plan.test.ts`: `startedAt`, `finishedAt`, `spentMs` (including the even split), `finishedAt` set by `wrapUpPlan`.
-- `tests/regressions.test.ts` (band level): the bar shows between turns while a list is open; it shows the finish, then is gone after 30 s of clock; the busy label sits beside or under it as today; the existing "the row stays hidden when no turn runs" test in `tests/plan.test.ts` is replaced by the new visibility rule.
+- `tests/regressions.test.ts` (band level): the bar shows between turns while a list is open; it shows the finish, then is gone after 30 s of clock; the busy label takes its own row under the bar, and the text row keeps beside-or-under; the existing "the row stays hidden when no turn runs" test in `tests/plan.test.ts` is replaced by the new visibility rule.
 - Run with `claude plugin test .`; validate with `claude plugin validate .`.
 
 ### Release
