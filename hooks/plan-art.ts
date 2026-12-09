@@ -19,6 +19,10 @@ export const PILL_SHARE = 0.45
 
 const RADIUS = BAR_H / 2
 const DOT_GRID = 4
+/** The groups the dots twinkle in: few would fade together and make the whole bar pulse. */
+const TWINKLES = 12
+/** How long a dot takes to fade one way, in seconds. */
+const TWINKLE_S = 2.4
 const DOT_R = 1.1
 const MARK_R = 1.5
 export const PILL_PAD = 8
@@ -96,13 +100,13 @@ const hash = (x: number, y: number): number => {
   return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32
 }
 
-/** The dots left of `end`, sparse at the left edge and dense at `end`: three paths, so each can twinkle at its own speed. */
+/** The dots left of `end`, sparse at the left edge and dense at `end`: in TWINKLES paths, so each can twinkle on its own. */
 const dotPaths = (end: number): string => {
-  const groups = ['', '', '']
+  const groups = Array<string>(TWINKLES).fill('')
   for (let x = DOT_GRID - 1; x < end; x += DOT_GRID) {
     const density = 0.22 + 0.78 * (x / end) ** 1.3
     // A dot is a stroke of no length with round caps: the shortest source for one.
-    for (let y = DOT_GRID - 1; y < BAR_H; y += DOT_GRID) if (hash(x, y) < density) groups[Math.floor(hash(y, x) * 3)] += `M${x} ${y}h0`
+    for (let y = DOT_GRID - 1; y < BAR_H; y += DOT_GRID) if (hash(x, y) < density) groups[Math.floor(hash(y, x) * TWINKLES)] += `M${x} ${y}h0`
   }
   return groups.map((d, i) => `<path class="dots t${i}" d="${d}"/>`).join('')
 }
@@ -163,8 +167,10 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean, opts:
   let css = ''
   if (isMoving) {
     css +=
-      '.dots{animation:pb-twinkle 1.1s ease-in-out infinite alternate}.t1{animation-duration:1.7s}.t2{animation-duration:2.3s}' +
-      '@keyframes pb-twinkle{to{opacity:.4}}'
+      `.dots{animation:pb-twinkle ${TWINKLE_S}s ease-in-out infinite alternate}` +
+      // One speed, each group started a step later in a whole fade there and back, so as many brighten as dim.
+      Array.from({ length: TWINKLES }, (_, i) => `.t${i}{animation-delay:${px((-2 * TWINKLE_S * i) / TWINKLES)}s}`).join('') +
+      '@keyframes pb-twinkle{to{opacity:.5}}'
   }
   if (slides) {
     css +=

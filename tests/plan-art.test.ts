@@ -53,7 +53,7 @@ test('the fill is the share done', async () => {
 test('the dots fill only what is done, sparse at the left and dense at the pill', async () => {
   const dotsOf = (plan: Plan): number[] => {
     const paths = planBarSvg(plan, 600, false).source.match(/<path class="dots[^>]*>/g) ?? []
-    expect(paths.length).toBe(3)
+    expect(paths.length).toBeGreaterThan(0)
     return paths.flatMap(p => [...p.matchAll(/M(\d+) \d+h0/g)].map(m => Number(m[1])))
   }
   expect(dotsOf(planOf(SIX))).toEqual([])
@@ -188,6 +188,23 @@ test('a reopened step drops its old time; a step done without one reads done', a
   const source = planBarSvg(plan, 400, false).source
   expect(source).toContain('<title>Read the code, running</title>')
   expect(source).toContain('<title>New step, done</title>')
+})
+
+// Seen 2026-12-09: three groups of dots fading together made the whole bar pulse. Many, out of step, keep it level.
+test('the twinkle leaves the bar as bright at one moment as at the next', async () => {
+  const source = planBarSvg(planOf(SIX, 4), 600, true).source
+  const floor = Number(source.match(/@keyframes pb-twinkle\{to\{opacity:([\d.]+)\}\}/)![1])
+  const secs = Number(source.match(/animation:pb-twinkle ([\d.]+)s/)![1])
+  const groups = [...source.matchAll(/<path class="dots t(\d+)" d="([^"]*)"/g)].map(([, i, d]) => {
+    const delay = Number(source.match(new RegExp(`\\.t${i}\\{animation-delay:(-?[\\d.]+)s\\}`))![1])
+    return { dots: d!.split('M').length - 1, delay }
+  })
+  const all = groups.reduce((n, g) => n + g.dots, 0)
+  // A fade there and back takes two durations; a cosine stands in for ease-in-out.
+  const brightness = (t: number) =>
+    groups.reduce((sum, g) => sum + (g.dots / all) * ((1 + floor) / 2 + ((1 - floor) / 2) * Math.cos((Math.PI * (t - g.delay)) / secs)), 0)
+  const over = Array.from({ length: 600 }, (_, i) => brightness(i / 5))
+  expect(Math.max(...over) - Math.min(...over)).toBeLessThan(0.08)
 })
 
 test('twinkle only while moving', async () => {
