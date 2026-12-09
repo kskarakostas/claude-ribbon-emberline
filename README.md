@@ -21,7 +21,7 @@ Claude's prompt cache expires an hour after the last request. Come back later an
 - Where the band is too narrow for the bar, the text row shows instead: the current step, a small bar, a step count and the time left, and `✓ All N steps done in <total>` in green when the list is finished.
 - Running subagents as one count, plus connector calls and shell commands past 5 seconds. A subagent's own calls stay inside its count.
 - Background work. A shell the main session sends to the background, or a monitor it starts, shows as soon as it starts, and a task it stops with `TaskStop` leaves at once. The full list, a subagent's work included, comes from the app when a turn or a subagent ends, so a task that finishes on its own mid-turn shows until then. More than two tasks show as a count with the oldest age.
-- It keeps to one line: what does not fit ends as `+N more`. It sits beside the task bar when it fits; where the band is too narrow to share a line with the bar or the task step, it takes its own row below it.
+- It keeps to one line: what does not fit ends as `+N more`. Under the task bar it takes its own row, so the bar keeps its width; beside the narrow-band task step it shares the line when it fits, and takes its own row below it when not.
 
 **Behind `ⓘ`**
 - The context as one bar with its total; the `▸` beside it opens each category with its tokens and share, counted locally with no API call, and what the next message costs on each model. `▾` folds them again.

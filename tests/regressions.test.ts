@@ -1008,7 +1008,8 @@ test('beside a plan step the upper row takes at most a third of the band', async
   for (let i = 0; i < 8; i++) calls.push(tool($, 'Bash'))
   await clock.advance(31_000)
 
-  const ui = await band($, true, 120)
+  // The text row: the drawn bar puts the label on its own row instead.
+  const ui = await textBand($, true, 120)
   expect(await planSeen(ui, /Read the code/)).toBe(true)
   const text = (await ui.find({ type: 'Text', text: /^Bash 31s/ }))?.text ?? ''
   expect(text).toMatch(/\+\d more$/)
@@ -1067,7 +1068,7 @@ test('too narrow for both, the upper row moves under the plan step instead of wr
 // A drawn cell is 7.85 px and drawn text 0.82 cells a character (register.tsx, DRAWN_PX and DRAWN_TEXT);
 // the estimate's slot is ` ~23h 59m left`, 14 characters, held whether or not an estimate shows.
 const SLOT = 14 * 0.82
-test('the running label sits beside the bar when it fits, under it when not', async ($, on) => {
+test('the running label takes its own row under the bar, and the bar spans the band less the estimate', async ($, on) => {
   let release = () => {}
   const hold = new Promise<void>(r => { release = r })
   const calls: Promise<unknown>[] = []
@@ -1076,17 +1077,16 @@ test('the running label sits beside the bar when it fits, under it when not', as
   for (let i = 0; i < 8; i++) calls.push(tool($, 'Bash'))
   await clock.advance(31_000)
 
-  // 120 cells: a label of at most 40 characters beside, and the bar gives it the room.
+  // 120 cells: the label has the whole row under the bar, so all eight calls fit without `+N more`.
   const wide = await band($, true, 120)
   const busy = (await wide.find({ type: 'Text', text: /^Bash 31s/ }))?.text ?? ''
-  expect(busy).toMatch(/\+\d more$/)
-  expect(busy.length).toBeLessThanOrEqual(40)
-  expect(await wide.find({ key: 'busy-row' })).toBeUndefined()
-  // The label's slot is fixed at its widest, 40 characters, with the separator before it.
-  const besidePx = (120 - 2 - SLOT - 40 * 0.82 - 3.2) * 7.85
-  expect(Math.abs(Number((await planBar(wide))?.props.width) - besidePx)).toBeLessThanOrEqual(1)
+  expect(busy).not.toMatch(/more$/)
+  expect(busy.length).toBeGreaterThan(40)
+  expect(await wide.find({ key: 'busy-row' })).toBeDefined()
+  expect(await wide.find({ key: 'sep-busy' })).toBeUndefined()
+  expect(Math.abs(Number((await planBar(wide))?.props.width) - (120 - 2 - SLOT) * 7.85)).toBeLessThanOrEqual(1)
   await wide.unmount()
-  // 34 cells: the bar alone has 161 px, beside even a short label under 160, so the label goes under it.
+  // 34 cells: the bar alone has 161 px, and the label under it as on a wide band.
   const narrow = await band($, true, 34)
   expect(await narrow.find({ key: 'busy-row' })).toBeDefined()
   expect(await planBar(narrow)).toBeDefined()
@@ -1096,8 +1096,8 @@ test('the running label sits beside the bar when it fits, under it when not', as
   await Promise.all(calls)
 })
 
-// The label's age ticks (31s, then 1m): the bar beside it must keep its width and drawing, or the frame reloads.
-test('the bar keeps its width and drawing as the running label beside it ages', async ($, on) => {
+// The label's age ticks (31s, then 1m): the bar above it must keep its width and drawing, or the frame reloads.
+test('the bar keeps its width and drawing as the running label under it ages', async ($, on) => {
   let release = () => {}
   const hold = new Promise<void>(r => { release = r })
   const { clock } = await start($, on, { hold })
@@ -1107,7 +1107,7 @@ test('the bar keeps its width and drawing as the running label beside it ages', 
 
   const ui = await band($, true, 120)
   expect(await ui.find({ type: 'Text', text: /^Bash 31s$/ })).toBeDefined()
-  expect(await ui.find({ key: 'busy-row' })).toBeUndefined()
+  expect(await ui.find({ key: 'busy-row' })).toBeDefined()
   const a = await planBar(ui)
   await clock.advance(30_000)
   await ui.redraw() // the tick at 60 s: start() answers its invalidate, so the test draws in its place
@@ -1121,15 +1121,19 @@ test('the bar keeps its width and drawing as the running label beside it ages', 
   await call
 })
 
-test('a running bar holds the label slot before any label shows', async ($, on) => {
+test('a running bar keeps its width when a label appears under it, and is as wide as a still one', async ($, on) => {
   let release = () => {}
   const hold = new Promise<void>(r => { release = r })
   const { clock } = await start($, on, { hold })
   await say($, { items: ITEMS, scope: 'first_task' })
 
+  const still = await band($, false, 120)
+  const s = await planBar(still)
+  await still.unmount()
   const ui = await band($, true, 120)
   expect(await ui.find({ type: 'Text', text: /^Bash/ })).toBeUndefined()
   const a = await planBar(ui)
+  expect(a?.props.width).toBe(s?.props.width)
   const call = tool($, 'Bash')
   await clock.advance(31_000)
   await ui.redraw() // the tick, as above

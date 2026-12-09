@@ -1194,26 +1194,19 @@ export const register: Register = (on, options) => {
     const step = shown ? currentOf(shown) : undefined
     const eta = shown ? etaMs(shown, now) : null
     const etaText = eta ? ` ~${fmtSpan(eta)} left` : ''
-    // The bar's track in px: the band less its padding, the estimate's slot, and `cells` spent beside it.
-    // The slot is fixed, shown or not, so the drawing stays byte for byte the same as the estimate ticks.
-    const trackPx = (cells: number) => Math.floor((columns - 2 - ETA_SLOT_CELLS - cells) * DRAWN_PX)
-    const fits = (px: number) => shown !== null && px >= MIN_BAR_PX && segPx(shown.steps.length, px) >= MIN_SEG_PX
+    // The bar's track in px: the band less its padding and the estimate's slot. The slot is fixed, shown
+    // or not, and the running label sits on a row of its own, so the width depends on the band alone and
+    // the drawing stays byte for byte the same as the estimate and the label tick.
+    const trackPx = Math.floor((columns - 2 - ETA_SLOT_CELLS) * DRAWN_PX)
     // Where the surface draws and the band has the room, the bar; else the text row.
-    const isDrawn = Svg !== null && fits(trackPx(0))
+    const isDrawn = Svg !== null && shown !== null && trackPx >= MIN_BAR_PX && segPx(shown.steps.length, trackPx) >= MIN_SEG_PX
     const toolRuns = await read($, tools)
     const labelOf = (max: number) => runningLabel(toolRuns, crew, bgRuns, now, max)
     let busy: string | null
     let busyBeside: boolean
-    // While something runs, the label beside the bar gets a fixed slot, a third of the band at its widest,
-    // held with or without a label, so the label's ticking age never moves the bar's width or drawing.
-    const slotChars = Math.floor(columns / 3)
-    const slotCells = slotChars * DRAWN_TEXT + DRAWN_SEP
-    const hasSlot = isDrawn && isActive && fits(trackPx(slotCells))
-    if (hasSlot) {
-      busy = labelOf(slotChars)
-      busyBeside = busy !== null
-    } else if (isDrawn) {
-      // No slot: still, or the bar would not keep its minimum beside it. The label takes its own row.
+    if (isDrawn) {
+      // Under the bar, on its own row: beside it, the label's ticking age would move the bar's width
+      // and drawing, and a slot held for it left the bar half the band.
       busy = labelOf(columns - 2)
       busyBeside = false
     } else {
@@ -1231,7 +1224,7 @@ export const register: Register = (on, options) => {
       const total = shown.steps.length
       let parts
       if (isDrawn && Svg) {
-        const b = planBarSvg(shown, trackPx(hasSlot ? slotCells : 0), isActive)
+        const b = planBarSvg(shown, trackPx, isActive)
         parts = [
           // Interactive only on the desktop, where the frame gives each segment its hover tip.
           <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={e.surface === 'desktop'} />,
