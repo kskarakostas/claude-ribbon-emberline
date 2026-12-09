@@ -41,6 +41,31 @@ test('a warm cache shows Robo, the WARM chip and the minutes left, folded', asyn
   await band.unmount()
 })
 
+// The desktop shows a drawing's alt text in its place when a drawing that is not interactive embeds a font
+// (seen in its log from 2026-12-08: the WARM chip and the card came up as sentences).
+test('no drawing that is not interactive embeds a font, folded or with the card open', async ($, on) => {
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: WINDOWS } }))
+  on('classic.SessionStart', () => ({}))
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: WARM_IDLE, context_tokens: 770000, model: 'claude-opus-5-5' })
+
+  const band = await $.ui.mount({ plugin: 'emberline', surface: 'desktop', component: 'AbovePrompt', props: { ...PROPS, isCollapsed: false } })
+  const plain = async () =>
+    (await band.findAll({ type: 'Svg' })).filter(s => !s.props.isInteractive).map(s => ({ alt: s.props.alt, src: String(s.props.source) }))
+  const folded = await plain()
+  expect(folded.map(s => s.alt)).toContain('WARM')
+  await band.press({ key: 'cache-fold' })
+  const open = await plain()
+  expect(open.some(s => String(s.alt).startsWith('Cache warm'))).toBe(true)
+  for (const s of [...folded, ...open]) {
+    expect({ alt: s.alt, font: s.src.includes('@font-face') || s.src.includes('data:font') }).toEqual({ alt: s.alt, font: false })
+  }
+  await band.unmount()
+})
+
 test('a cold cache opens the card with the re-cache price, and Hide folds it to one row', async ($, on) => {
   mock.store(on)
   mock.clock(on, { now: NOW })

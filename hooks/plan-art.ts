@@ -134,5 +134,6 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean): { so
     `<text class="pill-text" x="${px(pillX + pillW / 2)}" y="${px(BAR_H / 2 + PILL_FONT * 0.36)}" font-size="${PILL_FONT}" font-weight="600" fill="${TEXT}" text-anchor="middle">${esc(shown)}</text></g>`
 
   const alt = `${pillText(plan)}, ${doneOf(plan)} of ${n} steps done`
-  return { source: svgDoc(widthPx, BAR_H, `<defs>${defs}</defs>${g}`, true), w: widthPx, h: BAR_H, alt }
+  // Outfit embedded: the band draws the bar interactive on the desktop, where a frame may carry a font.
+  return { source: svgDoc(widthPx, BAR_H, `<defs>${defs}</defs>${g}`, true, true), w: widthPx, h: BAR_H, alt }
 }

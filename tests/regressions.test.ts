@@ -512,6 +512,23 @@ test('the panel folds categories under 1% into Other', async () => {
   expect(texts).toContain('2k')
 })
 
+// The desktop draws a drawing that is not interactive as an image, and since 2026-12-08 shows its alt text
+// instead when it embeds a font: the context panel keeps the system font.
+test('the context panel embeds no font, and still sets its text in a sans', async () => {
+  for (const part of ['header', 'table', undefined] as const) {
+    const src = contextPanelSvg(MIX, part ? { part } : undefined).source
+    expect(src).not.toContain('@font-face')
+    expect(src).not.toContain('data:')
+    expect(src).toContain('font-family:system-ui')
+  }
+  // The price strip draws only with the context table open, so it is checked here rather than on the band.
+  const view = { mode: 'warm', idle: '1m', idleMin: 1, tokens: 358_000, window: 1_000_000, mine: 'opus', model: 'claude-opus-5-5', ttlMin: 60 } as const
+  for (const src of [pricesSvg(view).source, cardSvg(view).source]) {
+    expect(src).not.toContain('@font-face')
+    expect(src).toContain('font-family:system-ui')
+  }
+})
+
 test('folded, the panel draws only its bar and total, a row high; the alt keeps every category', async () => {
   const folded = contextPanelSvg(MIX, { part: 'header' })
   const texts = textsOf(folded.source)

@@ -127,11 +127,18 @@ export const fmtWhen = (ms: number, now: number): string => {
 export type LimitRow = { name: string; used: number; colour: string; resets: string; out: string | null; evenShare: number | null }
 
 // ---------- SVG helpers ----------
-export const svgDoc = (w: number, h: number, body: string, font: boolean): string =>
+/**
+ * One SVG document. `font` sets its text in a sans; `embed` also carries Outfit inside it. Embed only in a
+ * drawing the desktop draws interactive: since 2026-12-08 it shows the alt text in place of any other
+ * drawing that embeds a font (its log: "Without isInteractive, it also can't embed a font").
+ */
+export const svgDoc = (w: number, h: number, body: string, font: boolean, embed = false): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
-  (font
+  (font && embed
     ? `<style>@font-face{font-family:RS;font-weight:100 900;src:url(data:font/woff2;base64,${SANS}) format('woff2')} text{font-family:RS,system-ui,'Segoe UI',sans-serif}</style>`
-    : '') +
+    : font
+      ? `<style>text{font-family:system-ui,'Segoe UI',sans-serif}</style>`
+      : '') +
   body +
   '</svg>'
 
@@ -153,8 +160,10 @@ export const ticksSvg = (percent: number, width: number, colour: string): { sour
 
 // ---------- Rounded chips (WARM, COLD, YOU) ----------
 // A text background can't be rounded, so a chip is a small drawing. The mod can't
-// measure text, so each chip's size was measured once, in the
-// embedded font: width = the word plus 0.62 em of padding each side, height 1.65 em.
+// measure text, so each chip's size was measured once, in Outfit: width = the word plus 0.62 em of
+// padding each side, height 1.65 em. The chip now draws in the system sans (it may not embed Outfit);
+// the word stays centred, so a slightly wider face eats into the padding.
+// shortcut: sizes measured for Outfit; measure again in the desktop's system sans if WARM or COLD crowds its edges.
 const CHIP: Record<string, { w: number; h: number }> = {
   'WARM@13': { w: 63, h: 21 },
   'COLD@13': { w: 58, h: 21 },
