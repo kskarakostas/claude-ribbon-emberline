@@ -1,6 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, Mounted } from 'claude-code/testing'
 
 import { applyPlan, etaMs, isFinished, isShown, wrapUpPlan } from '../hooks/plan'
 
@@ -33,14 +33,17 @@ const call = async ($: Engine, name: string, input: object) => {
 }
 const band = ($: Engine, isWorking: boolean) =>
   $.ui.mount({ plugin: 'emberline', surface: 'desktop', component: 'AbovePrompt', props: props(isWorking) })
+/** Whether the band shows this, as text or in the bar's alt. */
+const planSeen = async (ui: Mounted, re: RegExp): Promise<boolean> =>
+  (await ui.find({ type: 'Text', text: re })) !== undefined || (await ui.findAll({ type: 'Svg' })).some(s => re.test(String(s.props.alt)))
 
 test('a plan shows its current step and count while a turn runs', async ($, on) => {
   await start($, on)
   await call($, UPDATE, { items: ITEMS, scope: 'first_task' })
 
   const ui = await band($, true)
-  expect(await ui.find({ text: /Read the code/ })).toBeDefined()
-  expect(await ui.find({ text: /0\/3/ })).toBeDefined()
+  expect(await planSeen(ui, /1\/3 · Read the code/)).toBe(true)
+  expect(await planSeen(ui, /0 of 3 steps done/)).toBe(true)
   await ui.unmount()
 })
 
@@ -50,8 +53,8 @@ test('advance moves to the next step', async ($, on) => {
   await call($, UPDATE, { advance: true })
 
   const ui = await band($, true)
-  expect(await ui.find({ text: /Write the tests/ })).toBeDefined()
-  expect(await ui.find({ text: /1\/3/ })).toBeDefined()
+  expect(await planSeen(ui, /2\/3 · Write the tests/)).toBe(true)
+  expect(await planSeen(ui, /1 of 3 steps done/)).toBe(true)
   await ui.unmount()
 })
 
@@ -63,17 +66,8 @@ test('a new list starts its own pace: no time left until one of its steps finish
   await call($, UPDATE, { items: ITEMS, scope: 'new_task' })
 
   const ui = await band($, true)
-  expect(await ui.find({ text: /0\/3/ })).toBeDefined()
+  expect(await planSeen(ui, /0 of 3 steps done/)).toBe(true)
   expect(await ui.find({ text: /left/ })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('the row stays hidden when no turn runs', async ($, on) => {
-  await start($, on)
-  await call($, UPDATE, { items: ITEMS, scope: 'first_task' })
-
-  const ui = await band($, false)
-  expect(await ui.find({ text: /Read the code/ })).toBeUndefined()
   await ui.unmount()
 })
 

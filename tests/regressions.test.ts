@@ -1,7 +1,7 @@
 // Defects an independent review found, each pinned by a test that failed first.
 import type { On, SessionRateLimit } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, Mounted } from 'claude-code/testing'
 
 import { cardSvg, fmtWhen, pricesSvg, ticksSvg, usageColour, USAGE_SCALE } from '../hooks/cache-art'
 import { contextPanelSvg } from '../hooks/context-art'
@@ -113,6 +113,11 @@ const reply = async ($: Engine) => {
 }
 const band = ($: Engine, isWorking = false, bodyColumns = 120) =>
   $.ui.mount({ plugin: 'emberline', surface: 'desktop', component: 'AbovePrompt', props: props(isWorking, bodyColumns) })
+/** Whether the band shows this, as text or in the bar's alt. */
+const planSeen = async (ui: Mounted, re: RegExp): Promise<boolean> =>
+  (await ui.find({ type: 'Text', text: re })) !== undefined || (await ui.findAll({ type: 'Svg' })).some(s => re.test(String(s.props.alt)))
+/** The plan bar's drawing, told from the tick bars by its segments. */
+const planBar = async (ui: Mounted) => (await ui.findAll({ type: 'Svg' })).find(s => String(s.props.source).includes('class="seg'))
 
 // The app keeps its list until wrap_up or a new list; a woken turn sends only progress.
 for (const reason of ['aborted', 'error', 'answer']) {
@@ -123,8 +128,8 @@ for (const reason of ['aborted', 'error', 'answer']) {
     await say($, { advance: true })
 
     const ui = await band($, true)
-    expect(await ui.find({ type: 'Text', text: /Ship it/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /1\/2/ })).toBeDefined()
+    expect(await planSeen(ui, /2\/2 · Ship it/)).toBe(true)
+    expect(await planSeen(ui, /1 of 2 steps done/)).toBe(true)
     await ui.unmount()
   })
 }
@@ -139,7 +144,7 @@ test('a list wrapped up stays done on later turns', async ($, on) => {
   await say($, { advance: true })
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Read the code|Ship it/ })).toBeUndefined()
+  expect(await planSeen(ui, /Read the code|Ship it/)).toBe(false)
   await ui.unmount()
 })
 
@@ -148,7 +153,8 @@ const submit = ($: Engine, extra: object = {}) =>
 const spawnOne = ($: Engine) =>
   ($.agent.spawn as (e: unknown) => Promise<unknown>)({ prompt: 'x', description: 'Review', subagentType: 'general-purpose', background: true })
 
-// The desktop app's own turns come as the SDK host's; Remote Control as the bridge.
+// A typed prompt never ends the list, whatever its origin: the app's own turns come as the
+// SDK host's, Remote Control as the bridge, and each kind keeps the list alike.
 for (const kind of ['composer', 'sdk', 'bridge', 'slack-ping']) {
   test(`a prompt the person sends (${kind}) keeps the list, as the app does`, async ($, on) => {
     await start($, on)
@@ -158,7 +164,7 @@ for (const kind of ['composer', 'sdk', 'bridge', 'slack-ping']) {
     await say($, { advance: true })
 
     const ui = await band($, true)
-    expect(await ui.find({ type: 'Text', text: /Ship it/ })).toBeDefined()
+    expect(await planSeen(ui, /Ship it/)).toBe(true)
     await ui.unmount()
   })
 }
@@ -177,7 +183,7 @@ for (const [what, extra] of NOT_THE_PERSON) {
     await submit($, extra)
 
     const ui = await band($, true)
-    expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
+    expect(await planSeen(ui, /Read the code/)).toBe(true)
     await ui.unmount()
   })
 }
@@ -190,7 +196,7 @@ test('a prompt typed while subagents run keeps the list', async ($, on) => {
   await submit($)
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
   await ui.unmount()
 })
 
@@ -202,19 +208,19 @@ test('a prompt typed while background work runs keeps the list', async ($, on) =
   await submit($)
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
   await ui.unmount()
 })
 
-// Typed over a running turn, the prompt carries that turn's id; the engine's own test, not
-// the band's turn bookkeeping, which a fork's turn events could throw off.
+// Typed over a running turn, the prompt carries that turn's id; the band reads no id, since
+// a typed prompt never ends the list, so this pins only that the list stays.
 test('a prompt typed over a running turn keeps that turn\'s list', async ($, on) => {
   await start($, on)
   await say($, { items: ITEMS, scope: 'first_task' })
   await submit($, { turnId: 't' })
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
   await ui.unmount()
 })
 
@@ -225,33 +231,36 @@ test('/clear drops the list: it is a new conversation', async ($, on) => {
   await ($.classic.SessionStart as (e: unknown) => Promise<unknown>)({ source: 'clear' })
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeUndefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(false)
   await ui.unmount()
 })
 
-test('between turns the step stays while subagents run, and goes when they end', async ($, on) => {
+// The list now shows between turns in any case; what the running work still decides is the motion.
+test('between turns the bar moves while subagents run, and stills when they end', async ($, on) => {
   await start($, on)
   await say($, { items: ITEMS, scope: 'first_task' })
   await ($.agent.spawn as (e: unknown) => Promise<unknown>)({ prompt: 'x', description: 'Review', subagentType: 'general-purpose', background: true })
   await end($, 'answer')
 
   const ui = await band($, false)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
+  expect(String((await planBar(ui))?.props.source)).toContain('@keyframes')
   await end($, 'answer', 'a1')
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeUndefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
+  expect(String((await planBar(ui))?.props.source)).not.toContain('@keyframes')
   await ui.unmount()
 })
 
-test('between turns the step stays while background work runs', async ($, on) => {
+test('between turns the bar moves while background work runs', async ($, on) => {
   await start($, on)
   await say($, { items: ITEMS, scope: 'first_task' })
   await end($, 'answer')
   await ($.classic.Stop as (e: unknown) => Promise<unknown>)({ hook_event_name: 'Stop', stop_hook_active: false, background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: 'Suite' }] })
 
   const ui = await band($, false)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
+  expect(String((await planBar(ui))?.props.source)).toContain('@keyframes')
   await ($.classic.Stop as (e: unknown) => Promise<unknown>)({ hook_event_name: 'Stop', stop_hook_active: false, background_tasks: [] })
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeUndefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
+  expect(String((await planBar(ui))?.props.source)).not.toContain('@keyframes')
   await ui.unmount()
 })
 
@@ -261,7 +270,7 @@ test('a subagent ending its own turn leaves the main plan alone', async ($, on) 
   await end($, 'answer', 'a1')
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
   await ui.unmount()
 })
 
@@ -271,7 +280,7 @@ test('a subagent update_plan does not replace the main plan', async ($, on) => {
   await say($, { items: [{ content: 'Sub step', status: 'in_progress' }] }, 'a1')
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
   await ui.unmount()
 })
 
@@ -575,7 +584,7 @@ test('a plan update moves the row when the model asks, not when the tool runs', 
   await say($, { done: [1], start: 2 })
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /1\/2/ })).toBeDefined()
+  expect(await planSeen(ui, /2\/2 · Ship it, 1 of 2 steps done/)).toBe(true)
   await ui.unmount()
 })
 
@@ -591,7 +600,8 @@ test('finishing the turn ticks every step, as the app does', async ($, on) => {
   await wrapUp($)
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeUndefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(false)
+  expect(await planSeen(ui, /2 of 2 steps done/)).toBe(true)
   await ui.unmount()
 })
 
@@ -611,8 +621,8 @@ test('a step handed to a session survives the wrap_up, and the woken turn moves 
   await say($, { advance: true })
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Verify the branch, merge/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /2\/3/ })).toBeDefined()
+  expect(await planSeen(ui, /Verify the branch, merge/)).toBe(true)
+  expect(await planSeen(ui, /2 of 3 steps done/)).toBe(true)
   await ui.unmount()
 })
 
@@ -622,7 +632,7 @@ test('a session on a step not yet started does not hold the list at wrap_up', as
   await wrapUp($)
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Read the code|Ship it/ })).toBeUndefined()
+  expect(await planSeen(ui, /Read the code|Ship it/)).toBe(false)
   await ui.unmount()
 })
 
@@ -632,8 +642,8 @@ test('a handed-off last step survives the wrap_up too', async ($, on) => {
   await wrapUp($)
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Session fixes C1 to C4/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /1\/2/ })).toBeDefined()
+  expect(await planSeen(ui, /Session fixes C1 to C4/)).toBe(true)
+  expect(await planSeen(ui, /1 of 2 steps done/)).toBe(true)
   await ui.unmount()
 })
 
@@ -645,7 +655,7 @@ test('once past the handed-off step, a prompt typed while nothing runs keeps the
   await submit($)
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Verify the branch, merge/ })).toBeDefined()
+  expect(await planSeen(ui, /Verify the branch, merge/)).toBe(true)
   await ui.unmount()
 })
 
@@ -658,7 +668,7 @@ test('a prompt typed while a step waits on a session keeps the list', async ($, 
   await say($, { advance: true })
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Verify the branch, merge/ })).toBeDefined()
+  expect(await planSeen(ui, /Verify the branch, merge/)).toBe(true)
   await ui.unmount()
 })
 
@@ -670,7 +680,8 @@ test('another tool with a plan-shaped input leaves the row alone', async ($, on)
   uses = []
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Not a plan/ })).toBeUndefined()
+  expect(await planSeen(ui, /Not a plan/)).toBe(false)
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
   await ui.unmount()
 })
 
@@ -995,7 +1006,7 @@ test('beside a plan step the upper row takes at most a third of the band', async
   await clock.advance(31_000)
 
   const ui = await band($, true, 120)
-  expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
   const text = (await ui.find({ type: 'Text', text: /^Bash 31s/ }))?.text ?? ''
   expect(text).toMatch(/\+\d more$/)
   expect(text.length).toBeLessThanOrEqual(40)
@@ -1006,6 +1017,10 @@ test('beside a plan step the upper row takes at most a third of the band', async
 
 const LONG = [{ content: 'Settle every open detail the code seams leave, one by one, before the builders start', status: 'in_progress' }, ITEMS[1]]
 
+// The text row: the terminal's, and the desktop's when the band is too narrow for the bar.
+const textBand = ($: Engine, isWorking = false, bodyColumns = 120) =>
+  $.ui.mount({ plugin: 'emberline', surface: 'terminal', component: 'AbovePrompt', props: props(isWorking, bodyColumns) })
+
 test('beside the upper row the plan step gives up its room, so the line does not wrap', async ($, on) => {
   let release = () => {}
   const hold = new Promise<void>(r => { release = r })
@@ -1015,7 +1030,7 @@ test('beside the upper row the plan step gives up its room, so the line does not
   for (let i = 0; i < 8; i++) calls.push(tool($, 'Bash'))
   await clock.advance(31_000)
 
-  const ui = await band($, true, 120)
+  const ui = await textBand($, true, 120)
   const busy = (await ui.find({ type: 'Text', text: /^Bash 31s/ }))?.text ?? ''
   const step = (await ui.find({ type: 'Text', text: /^Settle/ }))?.text ?? ''
   expect(busy).not.toBe('')
@@ -1034,14 +1049,43 @@ test('too narrow for both, the upper row moves under the plan step instead of wr
   for (let i = 0; i < 8; i++) calls.push(tool($, 'Bash'))
   await clock.advance(31_000)
 
-  const narrow = await band($, true, 60)
+  const narrow = await textBand($, true, 60)
   expect(await narrow.find({ key: 'busy-row' })).toBeDefined()
   expect((await narrow.find({ type: 'Text', text: /^Bash 31s/ }))?.text).toMatch(/\+\d more$/)
   expect(await narrow.find({ type: 'Text', text: /Read the code/ })).toBeDefined()
   await narrow.unmount()
-  const wide = await band($, true, 120)
+  const wide = await textBand($, true, 120)
   expect(await wide.find({ key: 'busy-row' })).toBeUndefined()
   await wide.unmount()
+  release()
+  await Promise.all(calls)
+})
+
+// A drawn cell is 7.85 px and drawn text 0.82 cells a character (register.tsx, DRAWN_PX and DRAWN_TEXT).
+test('the running label sits beside the bar when it fits, under it when not', async ($, on) => {
+  let release = () => {}
+  const hold = new Promise<void>(r => { release = r })
+  const calls: Promise<unknown>[] = []
+  const { clock } = await start($, on, { hold })
+  await say($, { items: ITEMS, scope: 'first_task' })
+  for (let i = 0; i < 8; i++) calls.push(tool($, 'Bash'))
+  await clock.advance(31_000)
+
+  // 120 cells: a label of at most 40 characters beside, and the bar gives it the room.
+  const wide = await band($, true, 120)
+  const busy = (await wide.find({ type: 'Text', text: /^Bash 31s/ }))?.text ?? ''
+  expect(busy).toMatch(/\+\d more$/)
+  expect(busy.length).toBeLessThanOrEqual(40)
+  expect(await wide.find({ key: 'busy-row' })).toBeUndefined()
+  const besidePx = (120 - 2 - busy.length * 0.82 - 3.2) * 7.85
+  expect(Math.abs(Number((await planBar(wide))?.props.width) - besidePx)).toBeLessThanOrEqual(1)
+  await wide.unmount()
+  // 30 cells: the bar alone has 219 px, beside even a short label under 160, so the label goes under it.
+  const narrow = await band($, true, 30)
+  expect(await narrow.find({ key: 'busy-row' })).toBeDefined()
+  expect(await planBar(narrow)).toBeDefined()
+  expect(Math.abs(Number((await planBar(narrow))?.props.width) - (30 - 2) * 7.85)).toBeLessThanOrEqual(1)
+  await narrow.unmount()
   release()
   await Promise.all(calls)
 })
@@ -1245,7 +1289,7 @@ test('usage and progress draw as tick bars in the app', async ($, on) => {
   const ui = await band($, true)
   const alts = (await ui.findAll({ type: 'Svg' })).map(s => String(s.props.alt))
   expect(alts).toContain('7D 64% used')
-  expect(alts).toContain('0 of 2 steps done')
+  expect(alts).toContain('1/2 · Read the code, 0 of 2 steps done')
   expect(await ui.find({ type: 'Text', text: /●/ })).toBeUndefined()
   await ui.unmount()
 })
@@ -1292,8 +1336,122 @@ test('the progress bar fills with the steps done', async ($, on) => {
   await say($, { done: [1], start: 2 })
 
   const ui = await band($, true)
-  const plan = (await ui.findAll({ type: 'Svg' })).find(s => s.props.alt === '1 of 2 steps done')
-  expect(litTicks(String(plan?.props.source), '#9fb3c8')).toBe(6)
+  const plan = (await ui.findAll({ type: 'Svg' })).find(s => s.props.alt === '2/2 · Ship it, 1 of 2 steps done')
+  const source = String(plan?.props.source)
+  expect(source.split('class="seg done"').length - 1).toBe(1)
+  expect(source.split('class="seg current"').length - 1).toBe(1)
+  await ui.unmount()
+})
+
+test('the bar shows between turns while a list is open', async ($, on) => {
+  await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await end($, 'answer')
+
+  const ui = await band($, false)
+  expect(await planSeen(ui, /Read the code/)).toBe(true)
+  await ui.unmount()
+})
+
+test('the finish shows, then leaves after 30 s', async ($, on) => {
+  const { clock } = await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await wrapUp($)
+
+  const ui = await band($, false)
+  expect(await planSeen(ui, /Done · 2 steps in/)).toBe(true)
+  await ui.unmount()
+  await clock.advance(30_000)
+  const later = await band($, false)
+  expect(await planSeen(later, /Done/)).toBe(false)
+  expect(await planSeen(later, /Read the code/)).toBe(false)
+  await later.unmount()
+  // The timer dropped the list itself, not only the drawing: a stray progress call finds none to reopen.
+  await say($, { start: 1 })
+  const after = await band($, false)
+  expect(await planSeen(after, /Read the code/)).toBe(false)
+  await after.unmount()
+})
+
+test('the finish timer leaves a list that replaced the finished one', async ($, on) => {
+  const { clock } = await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await wrapUp($)
+  await clock.advance(10_000)
+  await say($, { items: [{ content: 'Next task', status: 'in_progress' }], scope: 'new_task' })
+  await clock.advance(30_000)
+
+  const ui = await band($, false)
+  expect(await planSeen(ui, /Next task/)).toBe(true)
+  await ui.unmount()
+})
+
+test('the bar is drawn interactive on the desktop', async ($, on) => {
+  await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+
+  const desktop = await band($, true)
+  expect((await planBar(desktop))?.props.isInteractive).toBe(true)
+  await desktop.unmount()
+  const mobile = await $.ui.mount({ plugin: 'emberline', surface: 'mobile', component: 'AbovePrompt', props: props(true) })
+  const bar = await planBar(mobile)
+  expect(bar).toBeDefined()
+  expect(bar?.props.isInteractive).toBeFalsy()
+  await mobile.unmount()
+})
+
+test('the bar moves only while something runs', async ($, on) => {
+  await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+
+  const working = await band($, true)
+  expect(String((await planBar(working))?.props.source)).toContain('@keyframes')
+  await working.unmount()
+  const idle = await band($, false)
+  expect(await planBar(idle)).toBeDefined()
+  expect(String((await planBar(idle))?.props.source)).not.toContain('@keyframes')
+  await idle.unmount()
+  await spawnOne($)
+  const crew = await band($, false)
+  expect(String((await planBar(crew))?.props.source)).toContain('@keyframes')
+  await crew.unmount()
+})
+
+test('a narrow band keeps the text row', async ($, on) => {
+  await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+
+  const ui = await band($, true, 20)
+  expect(await ui.find({ type: 'Text', text: /^Read the/ })).toBeDefined()
+  expect(await planBar(ui)).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a list with more steps than the bar can split keeps the text row', async ($, on) => {
+  await start($, on)
+  const many = Array.from({ length: 100 }, (_, i) => ({ content: `Step ${i + 1}`, status: i === 0 ? 'in_progress' : 'pending' }))
+  await say($, { items: many, scope: 'first_task' })
+
+  // 30 cells give the bar 219 px: 100 segments would be 1.2 px each, under the 2 px minimum.
+  const ui = await band($, true, 30)
+  expect(await ui.find({ type: 'Text', text: /^Step 1/ })).toBeDefined()
+  expect(await planBar(ui)).toBeUndefined()
+  await ui.unmount()
+  // 120 cells give 926 px: 6.3 px a segment, so the bar draws.
+  const wide = await band($, true, 120)
+  expect(await planBar(wide)).toBeDefined()
+  await wide.unmount()
+})
+
+test('the terminal finish', async ($, on) => {
+  await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await wrapUp($)
+
+  const ui = await textBand($, false)
+  const done = await ui.find({ type: 'Text', text: /✓ All 2 steps done in/ })
+  expect(done).toBeDefined()
+  expect(done?.props.color).toBe(USAGE_SCALE.green)
   await ui.unmount()
 })
 

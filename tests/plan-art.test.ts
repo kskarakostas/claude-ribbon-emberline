@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { ACCENT, USAGE_SCALE } from '../hooks/cache-art'
 import { applyPlan } from '../hooks/plan'
-import { PILL_CHAR_PX, PILL_SHARE, pillText, planBarSvg } from '../hooks/plan-art'
+import { MIN_SEG_PX, PILL_CHAR_PX, PILL_SHARE, pillText, planBarSvg, segPx } from '../hooks/plan-art'
 import type { Plan } from '../types'
 
 const MIN = 60_000
@@ -67,6 +67,27 @@ test('text is escaped', async () => {
   const source = planBarSvg(planOf(['a <b> & "c"']), 400, false).source
   expect(source).toContain('a &lt;b&gt; &amp; &quot;c&quot;')
   expect(source).not.toContain('<b>')
+})
+
+// Titles are model-written: a control character or a lone surrogate would make the SVG ill-formed.
+test('characters XML 1.0 forbids are dropped; tab, line breaks and whole emoji stay', async () => {
+  const source = planBarSvg(planOf(['a\u0000b\u0001c\u001fd\ud800e\udc00fg\th\ni\u{1F600}j']), 400, false).source
+  expect(source).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/)
+  expect(source).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/)
+  expect(source).toContain('abcdefg\th\ni\u{1F600}j')
+})
+
+test('a pill with no room keeps one character', async () => {
+  expect(pillWords(planBarSvg(planOf(SIX), 20, false).source)).toBe('…')
+})
+
+test('the segment width the band checks is the one drawn', async () => {
+  expect(MIN_SEG_PX).toBe(2)
+  for (const [n, w] of [[6, 400], [30, 160], [100, 219]] as const) {
+    const titles = Array.from({ length: n }, (_, i) => `Step ${i + 1}`)
+    const seg = segs(planBarSvg(planOf(titles), w, false).source)[0]!
+    expect(Math.abs(num(seg, 'width') - segPx(n, w))).toBeLessThan(0.02)
+  }
 })
 
 test('the pill stays inside the track', async () => {

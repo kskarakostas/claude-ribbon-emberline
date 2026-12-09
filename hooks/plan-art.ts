@@ -12,6 +12,8 @@ import type { Plan, PlanStep } from '../types'
 export const BAR_H = 18
 /** Under this the band draws the text row instead. */
 export const MIN_BAR_PX = 160
+/** A segment narrower than this cannot be told apart, so the band draws the text row instead. */
+export const MIN_SEG_PX = 2
 /** The pill takes at most this share of the track. */
 export const PILL_SHARE = 0.45
 // shortcut: estimated for 11.5 px Outfit, measure on the desktop if the pill clips early or overflows.
@@ -32,10 +34,18 @@ const PILL_FILL = '#1e1e1e'
 const SWEEP_W = 48
 const SWEEP_S = 2.2
 
+/** What XML 1.0 forbids that a title may carry: C0 controls but tab and line breaks, and a surrogate without its pair. */
+const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+// Titles are model-written, so anything XML cannot carry is dropped rather than left to break the drawing.
 const esc = (text: string): string =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  text.replace(NOT_XML, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 /** Two decimals, so float noise stays out of the source. */
 const px = (v: number): number => Math.round(v * 100) / 100
+
+/** The gap between `n` segments across `widthPx`: GAP, or TIGHT_GAP once a segment would fall under ROOMY_SEG. */
+const gapOf = (n: number, widthPx: number): number => ((widthPx - GAP * (n - 1)) / n < ROOMY_SEG ? TIGHT_GAP : GAP)
+/** A segment's width for `n` steps across `widthPx`. */
+export const segPx = (n: number, widthPx: number): number => (widthPx - gapOf(n, widthPx) * (n - 1)) / n
 
 /** What the pill says, unclipped: the current step by position, or the finish and its total time. */
 export const pillText = (plan: Plan): string => {
@@ -66,9 +76,8 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean): { so
   const colour = finished ? USAGE_SCALE.green : ACCENT
   const current = finished ? undefined : currentOf(plan)
   const n = plan.steps.length
-  const roomy = (widthPx - GAP * (n - 1)) / n
-  const gap = roomy < ROOMY_SEG ? TIGHT_GAP : GAP
-  const seg = (widthPx - gap * (n - 1)) / n
+  const gap = gapOf(n, widthPx)
+  const seg = segPx(n, widthPx)
 
   let defs = dots('pb-done', colour, 0.9) + dots('pb-cur', colour, 0.45)
   let g = ''
@@ -111,7 +120,8 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean): { so
   // The pill: its words clipped so it stays within PILL_SHARE of the track, centred on the
   // current step (the track's centre when finished), then pushed inside the track.
   const words = [...pillText(plan)]
-  const room = Math.floor((widthPx * PILL_SHARE - 2 * PILL_PAD) / PILL_CHAR_PX)
+  // At least one character, so a narrow track still clips to `…` rather than slicing from the end.
+  const room = Math.max(1, Math.floor((widthPx * PILL_SHARE - 2 * PILL_PAD) / PILL_CHAR_PX))
   const shown = words.length > room ? `${words.slice(0, room - 1).join('')}…` : words.join('')
   const pillW = [...shown].length * PILL_CHAR_PX + 2 * PILL_PAD
   const pillX = Math.min(Math.max(0, pillCentre - pillW / 2), widthPx - pillW)

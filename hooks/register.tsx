@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { addUsage, costOf, ordered } from './agents'
-import { applyPlan, currentOf, doneOf, etaMs, wrapUpPlan } from './plan'
+import { applyPlan, currentOf, doneOf, etaMs, FINISH_SHOW_MS, isShown, wrapUpPlan } from './plan'
+import { MIN_BAR_PX, MIN_SEG_PX, planBarSvg, segPx } from './plan-art'
 import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
@@ -11,7 +12,7 @@ import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshPa
 import type { AgentRun, AgentStatus, BackgroundRun, CacheFacts, ContextMix, CrFields, CrForm, CrMode, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
 import {
   ACCENT, EMPTY, ERROR, HUE, INK, MUTED, ROBO_SIZE, TEXT, ticksSvg, tok, TTL_MS, WARN, WORD,
-  cardSvg, chipSvg, familyOf, FLAME_H, FLAME_W, flameSvg, fmtClock, fmtIdle, fmtWhen, pricesSvg, HIT_LOW_AT, HITS_MAX, kindOf, nextCost, roboSvg, usageColour, usd,
+  cardSvg, chipSvg, familyOf, FLAME_H, FLAME_W, flameSvg, fmtClock, fmtIdle, fmtWhen, pricesSvg, HIT_LOW_AT, HITS_MAX, kindOf, nextCost, roboSvg, usageColour, USAGE_SCALE, usd,
 } from './cache-art'
 import type { CacheView, EmberView, LimitRow } from './cache-art'
 
@@ -1018,9 +1019,19 @@ export const register: Register = (on, options) => {
     // Read here, as the app's own list does: the tool itself can queue behind a long command.
     if (!agentId) {
       const now = await $.clock.now()
+      const before = (await read($, plan))?.finishedAt
       for (const use of result.toolUses) {
         if (use.name === UPDATE_PLAN) await update($, plan, p => applyPlan(p, use.input as Record<string, unknown>, now))
         if (use.name === WRAP_UP) await update($, plan, p => wrapUpPlan(p, now))
+      }
+      // A list that just finished shows its finish for a while, then goes, unless a later call replaced it.
+      // The render hides it by isShown too, for a timer lost to a reload.
+      const finishedAt = (await read($, plan))?.finishedAt
+      if (finishedAt !== undefined && finishedAt !== before) {
+        $.clock.after(FINISH_SHOW_MS, async () => {
+          await update($, plan, p => (p?.finishedAt === finishedAt ? null : p))
+          $.ui.invalidate('ui.render')
+        })
       }
     }
     const usage = result.usage
@@ -1171,28 +1182,64 @@ export const register: Register = (on, options) => {
       return [<Text key={`${key}-on`} color={colour}>{d.on}</Text>, <Text key={`${key}-off`} color={EMPTY}>{d.off}</Text>]
     }
     const steps = await read($, plan)
-    // Between turns the step stays while the work it waits on runs.
+    // Something runs: the turn, a subagent or background work. Only then does the bar move.
     const isActive = e.props.isWorking || runningAgents > 0 || bgRuns.length > 0
-    const step = steps && isActive ? currentOf(steps) : undefined
-    // One line: alone it spans the band; beside a plan step it takes at most a third, and
-    // leaves the step its 12 cells. Short of that it moves to its own row under the step.
-    const beside = Math.min(Math.floor(columns / 3), columns - STEP_CELLS - SEP_CELLS - 12)
-    const stacks = step !== undefined && beside < 12
-    const busy = runningLabel(await read($, tools), crew, bgRuns, now, step && !stacks ? beside : columns - 2)
+    // The list shows while it is open, between turns too, and for a while after it finishes.
+    const shown = steps && isShown(steps, now) ? steps : null
+    const step = shown ? currentOf(shown) : undefined
+    const eta = shown ? etaMs(shown, now) : null
+    const etaText = eta ? ` ~${fmtSpan(eta)} left` : ''
+    // The bar's track in px: the band less its padding, the estimate, and `cells` spent beside it.
+    const trackPx = (cells: number) => Math.floor((columns - 2 - etaText.length * DRAWN_TEXT - cells) * DRAWN_PX)
+    const fits = (px: number) => shown !== null && px >= MIN_BAR_PX && segPx(shown.steps.length, px) >= MIN_SEG_PX
+    // Where the surface draws and the band has the room, the bar; else the text row.
+    const isDrawn = Svg !== null && fits(trackPx(0))
+    const toolRuns = await read($, tools)
+    const labelOf = (max: number) => runningLabel(toolRuns, crew, bgRuns, now, max)
+    let busy: string | null
+    let busyBeside: boolean
+    if (isDrawn) {
+      // Beside the bar the label takes at most a third, while the bar keeps its minimum; else its own row.
+      const short = labelOf(Math.floor(columns / 3))
+      busyBeside = short !== null && fits(trackPx(short.length * DRAWN_TEXT + DRAWN_SEP))
+      busy = busyBeside ? short : labelOf(columns - 2)
+    } else {
+      // One line: alone it spans the band; beside a plan step it takes at most a third, and
+      // leaves the step its 12 cells. Short of that it moves to its own row under the step.
+      const beside = Math.min(Math.floor(columns / 3), columns - STEP_CELLS - SEP_CELLS - 12)
+      const stacks = shown !== null && beside < 12
+      busy = labelOf(shown && !stacks ? beside : columns - 2)
+      busyBeside = busy !== null && !stacks
+    }
     const busyPart = busy ? <Text key="busy" color={MUTED}>{busy}</Text> : null
-    const busyBeside = busyPart !== null && !stacks
     let planRow = busyPart ? <Box key="plan" flexDirection="row" paddingX={1}>{busyPart}</Box> : null
-    if (steps && step) {
-      const done = doneOf(steps)
-      const total = steps.steps.length
-      const eta = etaMs(steps, now)
+    if (shown) {
+      const done = doneOf(shown)
+      const total = shown.steps.length
+      let parts
+      if (isDrawn && Svg) {
+        const b = planBarSvg(shown, trackPx(busyBeside && busy ? busy.length * DRAWN_TEXT + DRAWN_SEP : 0), isActive)
+        parts = [
+          // Interactive only on the desktop, where the frame gives each segment its hover tip.
+          <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={e.surface === 'desktop'} />,
+          etaText ? <Text key="plan-eta" color={MUTED}>{etaText}</Text> : null,
+        ]
+      } else if (step) {
+        parts = [
+          <Text key="plan-mark" color={ACCENT}>▸ </Text>,
+          <Text key="plan-step" color={TEXT}>{clip(step.content, Math.max(12, columns - STEP_CELLS - (busyBeside && busy ? busy.length + SEP_CELLS : 0)))} </Text>,
+          bar('plan-bar', (done / total) * 100, TIGHT_CELLS, TIGHT_BAR_W, ACCENT, `${done} of ${total} steps done`),
+          <Text key="plan-count" color={MUTED}> {done}/{total}</Text>,
+          eta ? <Text key="plan-eta" color={MUTED}> · ~{fmtSpan(eta)} left</Text> : null,
+        ]
+      } else {
+        // The same total as the bar's pill: a finished list always has finishedAt.
+        const spent = (shown.finishedAt ?? shown.stepStartedAt) - shown.startedAt
+        parts = [<Text key="plan-done" color={USAGE_SCALE.green}>{`✓ All ${total} step${total === 1 ? '' : 's'} done in ${fmtSpan(spent)}`}</Text>]
+      }
       planRow = (
         <Box key="plan" flexDirection="row" paddingX={1} alignItems="center">
-          <Text color={ACCENT}>▸ </Text>
-          <Text color={TEXT}>{clip(step.content, Math.max(12, columns - STEP_CELLS - (busyBeside && busy ? busy.length + SEP_CELLS : 0)))} </Text>
-          {bar('plan-bar', (done / total) * 100, TIGHT_CELLS, TIGHT_BAR_W, ACCENT, `${done} of ${total} steps done`)}
-          <Text color={MUTED}> {done}/{total}</Text>
-          {eta ? <Text color={MUTED}> · ~{fmtSpan(eta)} left</Text> : null}
+          {parts}
           {busyBeside ? sep('sep-busy') : null}
           {busyBeside ? busyPart : null}
         </Box>
