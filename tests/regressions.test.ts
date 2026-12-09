@@ -119,7 +119,7 @@ type Found = Pick<Mounted, 'find' | 'findAll'>
 /** Whether the band shows this, as text or in the bar's alt. */
 const planSeen = async (ui: Found, re: RegExp): Promise<boolean> =>
   (await ui.find({ type: 'Text', text: re })) !== undefined || (await ui.findAll({ type: 'Svg' })).some(s => re.test(String(s.props.alt)))
-/** The plan bar's drawing, told from the tick bars by its segments. */
+/** The plan bar's drawing, told from the tick bars by its steps' hover areas. */
 const planBar = async (ui: Found) => (await ui.findAll({ type: 'Svg' })).find(s => String(s.props.source).includes('class="seg'))
 
 // The app keeps its list until wrap_up or a new list; a woken turn sends only progress.
@@ -1039,7 +1039,7 @@ test('beside a plan step the upper row takes at most a third of the band', async
   for (let i = 0; i < 8; i++) calls.push(tool($, 'Bash'))
   await clock.advance(31_000)
 
-  // The text row: the drawn bar puts the label on its own row instead.
+  // The text row: under the drawn bar the label sits beside the step's title instead.
   const ui = await textBand($, true, 120)
   expect(await planSeen(ui, /Read the code/)).toBe(true)
   const text = (await ui.find({ type: 'Text', text: /^Bash 31s/ }))?.text ?? ''
@@ -1097,9 +1097,9 @@ test('too narrow for both, the upper row moves under the plan step instead of wr
 })
 
 // A drawn cell is 7.85 px and drawn text 0.82 cells a character (register.tsx, DRAWN_PX and DRAWN_TEXT);
-// the estimate's slot is ` ~23h 59m left`, 14 characters, held whether or not an estimate shows.
-const SLOT = 14 * 0.82
-test('the running label takes its own row under the bar, and the bar spans the band less the estimate', async ($, on) => {
+// the percentage's slot is ` 100%`, 5 characters, whatever it reads.
+const SLOT = 5 * 0.82
+test('the running label sits beside the title, or under it on a narrow band, and the bar spans the band less the percentage', async ($, on) => {
   let release = () => {}
   const hold = new Promise<void>(r => { release = r })
   const calls: Promise<unknown>[] = []
@@ -1108,23 +1108,124 @@ test('the running label takes its own row under the bar, and the bar spans the b
   for (let i = 0; i < 8; i++) calls.push(tool($, 'Bash'))
   await clock.advance(31_000)
 
-  // 120 cells: the label has the whole row under the bar, so all eight calls fit without `+N more`.
+  // 120 cells: the label takes at most a third of them, beside the title.
   const wide = await band($, true, 120)
-  const busy = (await wide.find({ type: 'Text', text: /^Bash 31s/ }))?.text ?? ''
-  expect(busy).not.toMatch(/more$/)
-  expect(busy.length).toBeGreaterThan(40)
-  expect(await wide.find({ key: 'busy-row' })).toBeDefined()
-  expect(await wide.find({ key: 'sep-busy' })).toBeUndefined()
+  const busy = (await wide.find({ key: 'busy' }))?.text ?? ''
+  expect(busy).toMatch(/^Bash 31s.*\+\d more$/)
+  expect(busy.length).toBeLessThanOrEqual(40)
+  expect((await wide.find({ key: 'plan-title-row' }))?.text).toContain(busy)
+  expect(await wide.find({ key: 'busy-row' })).toBeUndefined()
   expect(Math.abs(Number((await planBar(wide))?.props.width) - (120 - 2 - SLOT) * 7.85)).toBeLessThanOrEqual(1)
   await wide.unmount()
-  // 34 cells: the bar alone has 161 px, and the label under it as on a wide band.
+  // 34 cells: a third is under 12, so the label has a row of its own under the title's.
   const narrow = await band($, true, 34)
-  expect(await narrow.find({ key: 'busy-row' })).toBeDefined()
+  expect((await narrow.find({ key: 'busy-row' }))?.text).toMatch(/^Bash 31s/)
+  expect((await narrow.find({ key: 'plan-title-row' }))?.text).toBe('Read the code')
   expect(await planBar(narrow)).toBeDefined()
   expect(Math.abs(Number((await planBar(narrow))?.props.width) - (34 - 2 - SLOT) * 7.85)).toBeLessThanOrEqual(1)
   await narrow.unmount()
   release()
   await Promise.all(calls)
+})
+
+test('the title row holds the step, what runs and the time left', async ($, on) => {
+  let release = () => {}
+  const hold = new Promise<void>(r => { release = r })
+  const { clock } = await start($, on, { hold })
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await clock.advance(5 * MIN)
+  await say($, { advance: true })
+  const call = tool($, 'Bash')
+  await clock.advance(6_000)
+
+  const ui = await band($, true, 120)
+  expect((await ui.find({ key: 'plan-title' }))?.text).toBe('Ship it')
+  expect((await ui.find({ key: 'busy' }))?.text).toMatch(/^Bash/)
+  expect((await ui.find({ key: 'plan-eta' }))?.text).toMatch(/^~\d+m left$/)
+  expect((await ui.find({ key: 'plan-pct' }))?.text).toBe(' 50%')
+  expect((await ui.find({ key: 'plan-title-row' }))?.text).toMatch(/^Ship itBash 6s~5m left$/)
+  expect(await ui.find({ key: 'busy-row' })).toBeUndefined()
+  await ui.unmount()
+  release()
+  await call
+})
+
+test('a finished list keeps its title row', async ($, on) => {
+  await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await wrapUp($)
+
+  const ui = await band($, false)
+  expect((await ui.find({ key: 'plan-title' }))?.text).toBe('All 2 steps done')
+  expect((await ui.find({ key: 'plan-pct' }))?.text).toBe(' 100%')
+  await ui.unmount()
+  await say($, { items: [ITEMS[0]], scope: 'new_task' })
+  await wrapUp($)
+  const one = await band($, false)
+  expect((await one.find({ key: 'plan-title' }))?.text).toBe('All 1 step done')
+  await one.unmount()
+})
+
+test('a long title is clipped beside a label', async ($, on) => {
+  let release = () => {}
+  const hold = new Promise<void>(r => { release = r })
+  const { clock } = await start($, on, { hold })
+  await say($, { items: [{ content: 'Settle it '.repeat(20), status: 'in_progress' }, ITEMS[1]], scope: 'first_task' })
+  const call = tool($, 'Bash')
+  await clock.advance(6_000)
+
+  const ui = await band($, true, 120)
+  const title = (await ui.find({ key: 'plan-title' }))?.text ?? ''
+  const busy = (await ui.find({ key: 'busy' }))?.text ?? ''
+  expect(busy).toBe('Bash 6s')
+  expect(title).toMatch(/^Settle.*…$/)
+  expect(title.length).toBeLessThanOrEqual(120 - 2 - busy.length)
+  await ui.unmount()
+  release()
+  await call
+})
+
+test('the slide plays once', async ($, on) => {
+  const { clock, redraws } = await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await say($, { advance: true })
+
+  const ui = await band($, true)
+  const source = async () => String((await planBar(ui))?.props.source)
+  expect(await source()).toContain('class="slide"')
+  const before = redraws.length
+  await clock.advance(1_000)
+  expect(redraws.length).toBeGreaterThan(before)
+  await ui.redraw() // start() answers the timer's invalidate, so the test draws in its place
+  expect(await source()).not.toContain('class="slide"')
+  await end($, 'answer')
+  await ui.redraw()
+  expect(await source()).toContain('class="seg"')
+  expect(await source()).not.toContain('class="slide"')
+  await ui.unmount()
+})
+
+test('the ribbon row is unchanged by the bar', async ($, on) => {
+  await start($, on, { rateLimits: TWO as SessionRateLimit[] })
+  await reply($)
+  const rows = async () => {
+    const texts: string[] = []
+    // Wide, stacked and narrow.
+    for (const columns of [140, 90, 40]) {
+      const ui = await band($, false, columns)
+      for (const key of ['row', 'cache']) texts.push((await ui.find({ key }))?.text ?? '')
+      await ui.unmount()
+    }
+    return texts
+  }
+  const without = await rows()
+  expect(without.filter(text => text.includes('64%')).length).toBe(3)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await reply($) // the same last reading as before, so only the list differs
+  const ui = await band($, false)
+  expect(await planBar(ui)).toBeDefined()
+  await ui.unmount()
+  expect(await rows()).toEqual(without)
 })
 
 // The label's age ticks (31s, then 1m): the bar above it must keep its width and drawing, or the frame reloads.
@@ -1138,7 +1239,7 @@ test('the bar keeps its width and drawing as the running label under it ages', a
 
   const ui = await band($, true, 120)
   expect(await ui.find({ type: 'Text', text: /^Bash 31s$/ })).toBeDefined()
-  expect(await ui.find({ key: 'busy-row' })).toBeDefined()
+  expect(await ui.find({ key: 'busy' })).toBeDefined()
   const a = await planBar(ui)
   await clock.advance(30_000)
   await ui.redraw() // the tick at 60 s: start() answers its invalidate, so the test draws in its place
@@ -1168,7 +1269,7 @@ test('a running bar keeps its width when a label appears under it, and is as wid
   const call = tool($, 'Bash')
   await clock.advance(31_000)
   await ui.redraw() // the tick, as above
-  expect(await ui.find({ type: 'Text', text: /^Bash 31s$/ })).toBeDefined()
+  expect((await ui.find({ key: 'busy' }))?.text).toBe('Bash 31s')
   const b = await planBar(ui)
   expect(a).toBeDefined()
   expect(b?.props.width).toBe(a?.props.width)
@@ -1538,20 +1639,21 @@ test('an open band loses the finish when the timer fires', async ($, on) => {
   await ui.unmount()
 })
 
-// The bar's source must not change as the estimate ticks, or the frame reloads and the sweep restarts.
+// The bar's source must not change as the estimate ticks, or the frame reloads and the dots start their twinkle again.
 test('the bar keeps its width and drawing as the estimate changes length', async ($, on) => {
   const { clock } = await start($, on)
   await say($, { items: ITEMS, scope: 'first_task' })
   await clock.advance(20 * MIN)
   await say($, { advance: true }) // one 20-minute step: the last step's estimate counts down from 20m
+  await clock.advance(2_000) // past the slide, the one second the drawing depends on the clock
 
   const first = await band($, true)
-  expect(await first.find({ type: 'Text', text: /^ ~20m left$/ })).toBeDefined()
+  expect(await first.find({ type: 'Text', text: /^~20m left$/ })).toBeDefined()
   const a = await planBar(first)
   await first.unmount()
   await clock.advance(15 * MIN)
   const second = await band($, true)
-  expect(await second.find({ type: 'Text', text: /^ ~5m left$/ })).toBeDefined()
+  expect(await second.find({ type: 'Text', text: /^~5m left$/ })).toBeDefined()
   const b = await planBar(second)
   await second.unmount()
   expect(a).toBeDefined()
@@ -1609,12 +1711,12 @@ test('a list with more steps than the bar can split keeps the text row', async (
   const many = Array.from({ length: 100 }, (_, i) => ({ content: `Step ${i + 1}`, status: i === 0 ? 'in_progress' : 'pending' }))
   await say($, { items: many, scope: 'first_task' })
 
-  // 34 cells give the bar 161 px, past the 160 px minimum: 100 segments would be 0.6 px each, under 2 px.
-  const ui = await band($, true, 34)
+  // 27 cells give the bar 164 px, past the 160 px minimum: 100 steps would be 1.6 px each, under 2 px.
+  const ui = await band($, true, 27)
   expect(await ui.find({ type: 'Text', text: /^Step 1/ })).toBeDefined()
   expect(await planBar(ui)).toBeUndefined()
   await ui.unmount()
-  // 120 cells give 836 px: 7.4 px a segment, so the bar draws.
+  // 120 cells give 894 px: 8.9 px a step, so the bar draws.
   const wide = await band($, true, 120)
   expect(await planBar(wide)).toBeDefined()
   await wide.unmount()
