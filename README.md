@@ -16,10 +16,12 @@ Claude's prompt cache expires an hour after the last request. Come back later an
 - All of it on one row where it fits, judged in the app from widths measured on the desktop's own drawing. Short of room the row drops the cost, then the colour bar, then the hit share, then tightens: a shorter usage bar, no dot before the reset time, and `2·1` for the Act button's `Act 2·1`. Short of more, each limit and the cache stack as blocks, three lines each where the band allows.
 
 **The upper row**
-- The current step of the task list, a step count and a rough time left. Like the app's list, it lasts across turns until the list is wrapped up (while its current step waits on a side session, the list stays for the turn that session's report wakes), replaced or cleared with `/clear`; between turns it shows while subagents or background work run.
+- The task list as a full-width bar above the ribbon, on the desktop app, the mobile app and VS Code: one segment per step, finished steps with a dotted fill, and a pill at the current step reading `5/6 · <step title>` (the current step's position). Once a step has finished, a rough time left sits at the bar's right end. A light sweep crosses the bar while something runs; otherwise it is still. On the desktop, hovering a segment shows the step's title and its time (finished), `running` (current) or `next` (pending).
+- It shows whenever a list is open, between turns too, and for 30 seconds after the list finishes, in green with `Done · N steps in <total>`. Like the app's list, it lasts until the list is wrapped up (while its current step waits on a side session, the list stays for the turn that session's report wakes), replaced or cleared with `/clear`; a prompt you type no longer ends it.
+- In the terminal, and where the band is too narrow for the bar, the text row shows instead: the current step, a small bar, a step count and the time left, and `✓ All N steps done in <total>` in green when the list is finished.
 - Running subagents as one count, plus connector calls and shell commands past 5 seconds. A subagent's own calls stay inside its count.
 - Background work. A shell the main session sends to the background, or a monitor it starts, shows as soon as it starts, and a task it stops with `TaskStop` leaves at once. The full list, a subagent's work included, comes from the app when a turn or a subagent ends, so a task that finishes on its own mid-turn shows until then. More than two tasks show as a count with the oldest age.
-- It keeps to one line: what does not fit ends as `+N more`. Where the band is too narrow to share a line with the task step, it takes its own row below it.
+- It keeps to one line: what does not fit ends as `+N more`. It sits beside the task bar when it fits; where the band is too narrow to share a line with the bar or the task step, it takes its own row below it.
 
 **Behind `ⓘ`**
 - The context as one bar with its total; the `▸` beside it opens each category with its tokens and share, counted locally with no API call, and what the next message costs on each model. `▾` folds them again.
@@ -93,6 +95,6 @@ claude plugin validate .
 
 ## Credits
 
-Built by K. S. Karakostas with Claude Code. The cache card, Robo and the usage bars began as [ribbon](https://github.com/robonuggets/ribbon) by RoboNuggets, and agent tracking as [savvy-progress](https://github.com/JohnnyVizz/claude-kit) by johnnyvizz. Both are MIT; see [THIRD_PARTY.md](THIRD_PARTY.md), which also covers the embedded Outfit font.
+Built by K. S. Karakostas with Claude Code. The cache card, Robo and the usage bars began as [ribbon](https://github.com/robonuggets/ribbon) by RoboNuggets, and agent tracking as [savvy-progress](https://github.com/JohnnyVizz/claude-kit) by johnnyvizz. Both are MIT; see [THIRD_PARTY.md](THIRD_PARTY.md), which also covers the embedded Outfit font. The plan bar's look follows plan-progress by zycck (github.com/zycck/claude-mods, MIT); no code is copied.
 
 MIT License.
