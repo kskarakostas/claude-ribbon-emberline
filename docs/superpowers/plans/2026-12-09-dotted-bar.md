@@ -127,28 +127,28 @@ What the source holds, so tests can find it:
 - Produces: the element keys `plan-pct`, `plan-title-row`, `plan-title`, `plan-eta`, which release 2 places its rows under.
 
 Layout where the bar is drawn:
-- **Bar row:** the Svg, then `<Text key="plan-pct">` with ` 56%`. `ETA_SLOT_CELLS` becomes `PCT_SLOT_CELLS = ' 100%'.length * DRAWN_TEXT`.
+- **Bar row:** the Svg, then `<Text key="plan-pct">` with ` 56%`. `ETA_SLOT_CELLS` becomes `PCT_SLOT_CELLS = 7 * DRAWN_TEXT`.
 - **Title row** (`key="plan-title-row"`): `plan-title`, then the running label (`key="busy"`, muted), then a spacer, then `plan-eta` reading `~9m left` with no leading space. Finished, the title reads `All 6 steps done` (`All 1 step done` for one), so the band keeps its height.
 - **Running label:** at most `Math.floor(columns / 3)` characters, beside the title. Where that is under 12, it takes `busy-row` under the title row, as today.
 - **Title:** clipped to what the estimate and the label leave, at least 12 characters.
 - The text row for the terminal and narrow bands does not change.
 
-- [ ] **Step 1: Write and update the tests.** New, in `tests/regressions.test.ts`:
+- [x] **Step 1: Write and update the tests.** New, in `tests/regressions.test.ts`:
   - `the title row holds the step, what runs and the time left`: at 120 cells with one Bash call past 5 s and one step finished, `plan-title` is the current step's title, `busy` matches `/^Bash/`, `plan-eta` matches `/^~\d+m left$/`, and there is no `busy-row`.
   - `a finished list keeps its title row`: after `wrapUp`, `plan-title` reads `All 2 steps done` and `plan-pct` reads ` 100%`.
   - `a long title is clipped beside a label`: a 200-character title with a Bash call running ends in `…`.
   - `the slide plays once`: after an `advance` the bar's source contains `class="slide"`; after `clock.advance(1_000)` the redraw count has grown and the source does not contain it, nor after a later `end` of the turn.
   - `the ribbon row is unchanged by the bar`: the texts of the ribbon's row are the same with a list open and with none.
 
-  Updated: `the running label takes its own row under the bar...` becomes a check that it is beside the title at 120 cells and in `busy-row` at 34, with the width slot `5 * 0.82`; the two tests on the label's age look for `busy` in place of `busy-row`; `the bar keeps its width and drawing as the estimate changes length` advances the clock 2 s before its first reading, and its patterns lose the leading space; `a list with more steps than the bar can split` uses 27 cells in place of 34.
+  Updated: `the running label takes its own row under the bar...` becomes a check that it is beside the title at 120 cells and in `busy-row` at 34, with the width slot `7 * 0.82`; the two tests on the label's age look for `busy` in place of `busy-row`; `the bar keeps its width and drawing as the estimate changes length` advances the clock 2 s before its first reading, and its patterns lose the leading space; `a list with more steps than the bar can split` uses 29 cells in place of 34.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.** In `turn.step`, when a call changed `slid`, `$.clock.after(SLIDE_SHOW_MS, () => $.ui.invalidate('ui.render'))`. In the render, pass `slideFrom: slideFrom(shown, now)`.
+- [x] **Step 3: Implement.** In `turn.step`, when a call changed `slid`, `$.clock.after(SLIDE_SHOW_MS, () => $.ui.invalidate('ui.render'))`. In the render, pass `slideFrom: slideFrom(shown, now)`.
 
-- [ ] **Step 4: Run the tests.** All pass; `claude plugin validate .` still lists 41.
+- [x] **Step 4: Run the tests.** All pass; `claude plugin validate .` still lists 41.
 
-- [ ] **Step 5: Commit** `hooks/register.tsx tests/regressions.test.ts tests/plan.test.ts`: "Plan bar: the step's title, what runs and the time left on one row under it".
+- [x] **Step 5: Commit** `hooks/register.tsx tests/regressions.test.ts tests/plan.test.ts`: "Plan bar: the step's title, what runs and the time left on one row under it".
 
 ---
 
