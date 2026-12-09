@@ -194,13 +194,13 @@ Layout where the bar is drawn:
 **Files:**
 - Modify: `.claude-plugin/plugin.json`, `README.md`, this plan (ticks)
 
-- [ ] **Step 1: Version** `1.10.0`.
+- [x] **Step 1: Version** `1.10.0`.
 
-- [ ] **Step 2: README**, "The upper row": the dotted bar, its pill, the percentage and the title row replace the segments, the sweep and the label's own row. Add, under its own bold heading, that each new task list sends its step titles to Haiku once, on the session's own account, to label the pill; that it counts in `/cost`; and that there is no switch. Credits: add the dotted fill and the sliding pill to the plan-progress line.
+- [x] **Step 2: README**, "The upper row": the dotted bar, its pill, the percentage and the title row replace the segments, the sweep and the label's own row. Add, under its own bold heading, that each new task list sends its step titles to Haiku once, on the session's own account, to label the pill; that it counts in `/cost`; and that there is no switch. Credits: add the dotted fill and the sliding pill to the plan-progress line.
 
-- [ ] **Step 3: Run** `claude plugin test .` (all pass) and `claude plugin validate .` (41).
+- [x] **Step 3: Run** `claude plugin test .` (all pass) and `claude plugin validate .` (41).
 
-- [ ] **Step 4: Commit** "Plan bar docs, version 1.10.0".
+- [x] **Step 4: Commit** "Plan bar docs, version 1.10.0".
 
 - [ ] **Step 5: Live check on the desktop, by K. S. Karakostas,** after `/reload-plugins`:
   1. Does the bar flash, or the slide repeat, when a step finishes or a turn ends? If so: stop passing `slideFrom` and drop its timer.

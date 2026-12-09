@@ -24,8 +24,8 @@ import type { CacheView, EmberView, LimitRow } from './cache-art'
 // After the first reply it also shows the prompt cache: WARM (sage, Robo bobbing)
 // for an hour after the last request, then COLD (blue, Robo frozen) with what the
 // next message costs to re-cache. Hide / Show folds the card; warm starts folded,
-// cold starts open, and a choice holds until the cache flips. Zero token cost:
-// it reads the engine's own figures and draws.
+// cold starts open, and a choice holds until the cache flips. It reads the engine's
+// own figures and draws; only keep-warm pings and the plan bar's step labels cost tokens.
 
 const CELLS = 10
 /** Tick bar widths in pixels, for the wide row and for the tight row or the plan. */
