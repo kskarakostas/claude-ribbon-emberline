@@ -298,6 +298,8 @@ const COUNTDOWN_CELLS = 4
 const STEP_CELLS = 34
 /** The `  │  ` between the plan step and the upper row. */
 const SEP_CELLS = 5
+/** The drawn row's slot for the estimate, at its widest under a day: ` ~23h 59m left`. */
+const ETA_SLOT_CELLS = ' ~23h 59m left'.length * DRAWN_TEXT
 /** The card's width, which the context row shares with its triangle. */
 const CARD_PX = 720
 // shortcut: the triangle button's width on the desktop is estimated, not measured; measure it if the context row wraps.
@@ -1189,8 +1191,9 @@ export const register: Register = (on, options) => {
     const step = shown ? currentOf(shown) : undefined
     const eta = shown ? etaMs(shown, now) : null
     const etaText = eta ? ` ~${fmtSpan(eta)} left` : ''
-    // The bar's track in px: the band less its padding, the estimate, and `cells` spent beside it.
-    const trackPx = (cells: number) => Math.floor((columns - 2 - etaText.length * DRAWN_TEXT - cells) * DRAWN_PX)
+    // The bar's track in px: the band less its padding, the estimate's slot, and `cells` spent beside it.
+    // The slot is fixed, shown or not, so the drawing stays byte for byte the same as the estimate ticks.
+    const trackPx = (cells: number) => Math.floor((columns - 2 - ETA_SLOT_CELLS - cells) * DRAWN_PX)
     const fits = (px: number) => shown !== null && px >= MIN_BAR_PX && segPx(shown.steps.length, px) >= MIN_SEG_PX
     // Where the surface draws and the band has the room, the bar; else the text row.
     const isDrawn = Svg !== null && fits(trackPx(0))
