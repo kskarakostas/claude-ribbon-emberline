@@ -168,7 +168,7 @@ Layout where the bar is drawn:
   - `unlabelled(plan: Plan): string[]`: the distinct titles with no label, in order.
   - `withLabels(plan: Plan, titles: readonly string[], labels: readonly string[]): Plan`: sets each non-empty label on every step with that exact title.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `a label is cut to two words and 16 characters`: `Fix fallback flag` gives `Fix fallback`; `Inventory cleanup` gives `Inventory`; `Waves 1, 2, 5 merged` gives `Waves 1`; `Update CLAUDE.md` stays; `Verify, merge, push` gives `Verify merge`; `"Ship it."` gives `Ship it`; `...` gives `''`; a 30-letter word gives its first 16.
   - `a reply counts only as an array of that many strings`: `["A","B"]` for 2 gives both; the same inside a code fence gives both; for 3, or with a number in it, or `sorry`, or `[`, gives null.
   - `labels land by exact title`: a list with the same title twice gets the label on both; a title not in the list changes nothing; an empty label sets none.
@@ -179,13 +179,13 @@ Layout where the bar is drawn:
     - `a turn does not wait for the labels`: with an answer that never comes, `say` resolves.
     - `a late answer changes nothing on a replaced list`: the first list's answer arrives after a second list with other titles; no step of the second has a label.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.** `cleanLabel` splits on spaces and commas, trims what is not a letter or digit from each word's ends, keeps two words, then drops the second if they pass 16 characters together, then cuts to 16. In `turn.step`, after the list is updated, start the request without awaiting it when a call to `update_plan` carried `items`. Two requests in flight are fine: each is matched by title.
+- [x] **Step 3: Implement.** `cleanLabel` splits on spaces and commas, trims what is not a letter or digit from each word's ends, keeps two words, then drops the second if they pass 16 characters together, then cuts to 16. In `turn.step`, after the list is updated, start the request without awaiting it when a call to `update_plan` carried `items`. Two requests in flight are fine: each is matched by title.
 
-- [ ] **Step 4: Run the tests.** All pass, and the other test files still pass without a `model.complete` mock.
+- [x] **Step 4: Run the tests.** All pass, and the other test files still pass without a `model.complete` mock.
 
-- [ ] **Step 5: Commit** `hooks/labels.ts hooks/register.tsx tests/labels.test.ts`: "Plan bar: a two-word label for the pill, written by Haiku".
+- [x] **Step 5: Commit** `hooks/labels.ts hooks/register.tsx tests/labels.test.ts`: "Plan bar: a two-word label for the pill, written by Haiku".
 
 ---
 
