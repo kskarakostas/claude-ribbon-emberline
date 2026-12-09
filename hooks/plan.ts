@@ -33,6 +33,10 @@ export const isShown = (plan: Plan | null, now: number): boolean =>
 const finishedAtOf = (steps: PlanStep[], prev: Plan | null, now: number): number | undefined =>
   steps.every(s => s.status === 'completed') ? (prev?.finishedAt ?? now) : undefined
 
+/** The list continuing `prev`: when the share done differs from `prev`'s it records the move, else it keeps the last one. */
+const continued = (prev: Plan, next: Plan, now: number): Plan =>
+  doneShare(next) === doneShare(prev) ? next : { ...next, slid: { from: doneShare(prev), at: now } }
+
 export const applyPlan = (prev: Plan | null, value: unknown, now: number): Plan | null => {
   if (typeof value !== 'object' || value === null) return prev
   const input = value as Record<string, unknown>
@@ -40,13 +44,14 @@ export const applyPlan = (prev: Plan | null, value: unknown, now: number): Plan 
     const steps = clean(input.items)
     if (!steps) return prev
     if (input.scope === 'continuation' && prev) {
-      // The same task re-sent: its start, pace and step times carry on, matched by exact title,
-      // so a renamed step begins without a time of its own.
+      // The same task re-sent: its start, pace, step times and labels carry on, matched by exact title,
+      // so a renamed step begins without a time or label of its own.
       for (const step of steps) {
-        const spentMs = prev.steps.find(old => old.content === step.content)?.spentMs
-        if (spentMs !== undefined) step.spentMs = spentMs
+        const old = prev.steps.find(o => o.content === step.content)
+        if (old?.spentMs !== undefined) step.spentMs = old.spentMs
+        if (old?.label !== undefined) step.label = old.label
       }
-      return { ...prev, steps, finishedAt: finishedAtOf(steps, prev, now) }
+      return continued(prev, { ...prev, steps, finishedAt: finishedAtOf(steps, prev, now) }, now)
     }
     // A new list keeps its own pace: the last list's steps say nothing about these.
     return { steps, startedAt: now, stepStartedAt: now, durations: [], finishedAt: finishedAtOf(steps, null, now) }
@@ -75,20 +80,21 @@ export const applyPlan = (prev: Plan | null, value: unknown, now: number): Plan 
   }
 
   const finished = finishedCount(steps) - finishedCount(prev.steps)
-  if (finished <= 0) return { ...prev, steps, finishedAt: finishedAtOf(steps, prev, now) }
+  if (finished <= 0) return continued(prev, { ...prev, steps, finishedAt: finishedAtOf(steps, prev, now) }, now)
   // shortcut: time the model spends waiting on the person counts toward the current step, so the
   // estimate and the Done total include it; count only working time if that misleads.
   const each = (now - prev.stepStartedAt) / finished
   steps.forEach((step, i) => {
     if (step.status === 'completed' && prev.steps[i]?.status !== 'completed') step.spentMs = each
   })
-  return {
+  const next: Plan = {
     ...prev,
     steps,
     stepStartedAt: now,
     durations: [...prev.durations, ...Array<number>(finished).fill(each)],
     finishedAt: finishedAtOf(steps, prev, now),
   }
+  return continued(prev, next, now)
 }
 
 /** Whether the current step was handed to a side session, whose run the band cannot see. */
@@ -106,6 +112,16 @@ export const wrapUpPlan = (plan: Plan | null, now: number): Plan | null =>
   plan && !waitsOnSession(plan) ? applyPlan(plan, { done: plan.steps.map((_, i) => i + 1) }, now) : plan
 
 export const doneOf = (plan: Plan): number => finishedCount(plan.steps)
+
+/** The share of the steps done, 0 to 1. */
+export const doneShare = (plan: Plan): number => doneOf(plan) / plan.steps.length
+
+/** How long the bar's last move stays on show. */
+export const SLIDE_SHOW_MS = 1_000
+
+/** Where the bar slides from: the share done before its last move, while that move is less than SLIDE_SHOW_MS old. */
+export const slideFrom = (plan: Plan, now: number): number | undefined =>
+  plan.slid && now - plan.slid.at < SLIDE_SHOW_MS ? plan.slid.from : undefined
 
 export const currentOf = (plan: Plan): PlanStep | undefined =>
   plan.steps.find(s => s.status === 'in_progress') ?? plan.steps.find(s => s.status === 'pending')

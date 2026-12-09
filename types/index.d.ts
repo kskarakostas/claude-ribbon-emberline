@@ -23,11 +23,11 @@ export type CacheFacts = {
 export type Fold = { mode: 'warm' | 'cold'; open: boolean }
 
 
-/** One step of the app's task list; `session` names the side session the step was handed to, `spentMs` how long it took once done. */
-export type PlanStep = { content: string; status: 'pending' | 'in_progress' | 'completed'; session?: string; spentMs?: number }
+/** One step of the app's task list; `session` names the side session the step was handed to, `spentMs` how long it took once done, `label` its short name. */
+export type PlanStep = { content: string; status: 'pending' | 'in_progress' | 'completed'; session?: string; spentMs?: number; label?: string }
 
-/** The task list, when it started, when its current step began, how long finished steps took (ms), and when its last step finished. */
-export type Plan = { steps: PlanStep[]; startedAt: number; stepStartedAt: number; durations: number[]; finishedAt?: number }
+/** The task list, when it started, when its current step began, how long finished steps took (ms), when its last step finished, and the bar's last move (the share done before it, and when it moved). */
+export type Plan = { steps: PlanStep[]; startedAt: number; stepStartedAt: number; durations: number[]; finishedAt?: number; slid?: { from: number; at: number } }
 
 /** A shell command or connector call in flight. */
 export type ToolRun = { id: number; name: string; startedAt: number }

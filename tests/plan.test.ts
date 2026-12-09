@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, Mounted } from 'claude-code/testing'
 
-import { applyPlan, etaMs, isFinished, isShown, wrapUpPlan } from '../hooks/plan'
+import { applyPlan, doneShare, etaMs, isFinished, isShown, slideFrom, wrapUpPlan } from '../hooks/plan'
 
 const UPDATE = 'mcp__ccd_turn__update_plan'
 const NOW = Date.parse('2098-12-31T22:00:00Z')
@@ -211,4 +211,50 @@ test('shown while open, then 30 s after the finish', async () => {
   expect(isShown(done, 30_999)).toBe(true)
   expect(isShown(done, 31_000)).toBe(false)
   expect(isShown(null, 0)).toBe(false)
+})
+
+test('a continuation keeps a label by exact title', async () => {
+  const p = applyPlan(null, { items: ITEMS }, 0)!
+  p.steps[0]!.label = 'Read code'
+  const resend = (scope: string) => applyPlan(p, { items: RESEND, scope }, 90_000)
+  expect(resend('continuation')?.steps.map(s => s.label)).toEqual(['Read code', undefined, undefined])
+  expect(resend('new_task')?.steps.map(s => s.label)).toEqual([undefined, undefined, undefined])
+})
+
+test('a step finishing records the move', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { advance: true }, 1_000)
+  expect(p?.slid).toEqual({ from: 0, at: 1_000 })
+  p = applyPlan(p, { advance: true }, 2_000)
+  expect(p?.slid).toEqual({ from: 1 / 3, at: 2_000 })
+})
+
+test('a change that moves nothing keeps the last move', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { advance: true }, 1_000)
+  p = applyPlan(p, { start: 3 }, 1_500)
+  expect(p?.slid).toEqual({ from: 0, at: 1_000 })
+})
+
+test('a reopened step moves the bar back', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { advance: true }, 1_000)
+  const reopened = ITEMS.map((s, i) => ({ ...s, status: i === 0 ? 'in_progress' : 'pending' }))
+  p = applyPlan(p, { items: reopened, scope: 'continuation' }, 2_000)
+  expect(p?.slid).toEqual({ from: 1 / 3, at: 2_000 })
+  expect(doneShare(p!)).toBe(0)
+})
+
+test('a new list has no move', async () => {
+  expect(applyPlan(null, { items: ITEMS }, 0)?.slid).toBeUndefined()
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { advance: true }, 1_000)
+  expect(p?.slid).toBeDefined()
+  expect(applyPlan(p, { items: ITEMS, scope: 'new_task' }, 2_000)?.slid).toBeUndefined()
+})
+
+test('the slide counts for a second', async () => {
+  const p = { ...applyPlan(null, { items: ITEMS }, 0)!, slid: { from: 0, at: 1_000 } }
+  expect(slideFrom(p, 1_999)).toBe(0)
+  expect(slideFrom(p, 2_000)).toBeUndefined()
 })
