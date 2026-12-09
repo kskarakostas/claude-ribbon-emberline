@@ -55,9 +55,11 @@ export const applyPlan = (prev: Plan | null, value: unknown, now: number): Plan 
 
   const steps = prev.steps.map(s => ({ ...s }))
   if (input.advance === true) {
-    const running = steps.find(s => s.status === 'in_progress')
-    if (running) running.status = 'completed'
-    const next = steps.find(s => s.status === 'pending')
+    const at = steps.findIndex(s => s.status === 'in_progress')
+    if (at >= 0) steps[at]!.status = 'completed'
+    // The app starts the next pending step after the current one, so a skipped step stays pending (seen 2026-12-09).
+    // shortcut: with none after it, the first one skipped; what the app does then has not been seen.
+    const next = steps.find((s, i) => i > at && s.status === 'pending') ?? steps.find(s => s.status === 'pending')
     if (next) next.status = 'in_progress'
   }
   if (Array.isArray(input.done)) {

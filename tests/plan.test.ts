@@ -71,6 +71,26 @@ test('a new list starts its own pace: no time left until one of its steps finish
   await ui.unmount()
 })
 
+test('advance starts the next pending step after the current one, leaving a skipped step pending, as the app does', async () => {
+  const items = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'].map((content, i) => ({ content, status: i === 0 ? 'in_progress' : 'pending' }))
+  // A BrandGuard run of 2026-12-09: the app answered each call with the step it had started.
+  let p = applyPlan(null, { items }, 0)
+  p = applyPlan(p, { done: [1], start: 3 }, 1_000)
+  p = applyPlan(p, { advance: true }, 2_000)
+  expect(p?.steps.findIndex(s => s.status === 'in_progress')).toBe(3)
+  p = applyPlan(p, { advance: true }, 3_000)
+  expect(p?.steps.findIndex(s => s.status === 'in_progress')).toBe(4)
+  p = applyPlan(p, { done: [5], start: 6 }, 4_000)
+  expect(p?.steps.map(s => s.status)).toEqual(['completed', 'pending', 'completed', 'completed', 'completed', 'in_progress', 'pending'])
+})
+
+test('advance from the last step goes back to one skipped earlier', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { done: [1], start: 3 }, 1_000)
+  p = applyPlan(p, { advance: true }, 2_000)
+  expect(p?.steps.map(s => s.status)).toEqual(['completed', 'in_progress', 'completed'])
+})
+
 test('done and start pick steps out of order, numbered from 1', async () => {
   const p = applyPlan(null, { items: ITEMS }, 0)
   const q = applyPlan(p, { done: [1, 2], start: 3 }, 1000)
