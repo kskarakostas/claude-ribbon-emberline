@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { applyPlan, etaMs } from '../hooks/plan'
+import { applyPlan, etaMs, isFinished, isShown, wrapUpPlan } from '../hooks/plan'
 
 const UPDATE = 'mcp__ccd_turn__update_plan'
 const NOW = Date.parse('2098-12-31T22:00:00Z')
@@ -129,4 +129,72 @@ test('an input that is not an object leaves the plan alone', async () => {
   const plan = applyPlan(null, { items: ITEMS }, NOW)
   expect(applyPlan(plan, null, NOW)).toBe(plan)
   expect(applyPlan(plan, 'x', NOW)).toBe(plan)
+})
+
+test('a new list records when it started', async () => {
+  expect(applyPlan(null, { items: ITEMS }, 5)?.startedAt).toBe(5)
+})
+
+test('a finished step keeps its time', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { advance: true }, 60_000)
+  expect(p?.steps[0]?.spentMs).toBe(60_000)
+})
+
+test('steps finished together share the time evenly', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { done: [1, 2], start: 3 }, 60_000)
+  expect(p?.steps.map(s => s.spentMs)).toEqual([30_000, 30_000, undefined])
+})
+
+test('the list records when its last step finished', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  expect(p?.finishedAt).toBeUndefined()
+  p = applyPlan(p, { advance: true }, 1_000)
+  p = applyPlan(p, { advance: true }, 2_000)
+  expect(p?.finishedAt).toBeUndefined()
+  p = applyPlan(p, { advance: true }, 3_000)
+  expect(p?.finishedAt).toBe(3_000)
+  expect(isFinished(p!)).toBe(true)
+  p = applyPlan(p, { done: [1] }, 9_000)
+  expect(p?.finishedAt).toBe(3_000)
+})
+
+test('wrap_up stamps the finish', async () => {
+  expect(wrapUpPlan(applyPlan(null, { items: ITEMS }, 0), 7_000)?.finishedAt).toBe(7_000)
+})
+
+const RESEND = [
+  { content: 'Read the code', status: 'completed' },
+  { content: 'Write the tests (renamed)', status: 'in_progress' },
+  { content: 'Ship it', status: 'pending' },
+]
+
+test('a continuation re-send keeps the start and carries times by title', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { advance: true }, 60_000)
+  p = applyPlan(p, { items: RESEND, scope: 'continuation' }, 90_000)
+  expect(p?.startedAt).toBe(0)
+  expect(p?.steps[0]?.spentMs).toBe(60_000)
+  expect(p?.steps[1]?.spentMs).toBeUndefined()
+  expect(p?.durations).toEqual([60_000])
+})
+
+test('any other re-send starts fresh', async () => {
+  let p = applyPlan(null, { items: ITEMS }, 0)
+  p = applyPlan(p, { advance: true }, 60_000)
+  p = applyPlan(p, { items: RESEND, scope: 'new_task' }, 90_000)
+  expect(p?.startedAt).toBe(90_000)
+  expect(p?.durations).toEqual([])
+})
+
+test('shown while open, then 30 s after the finish', async () => {
+  const open = applyPlan(null, { items: ITEMS }, 0)
+  expect(isShown(open, 0)).toBe(true)
+  expect(isShown(open, 999_999_999)).toBe(true)
+  const done = applyPlan(applyPlan(null, { items: [{ content: 'One', status: 'in_progress' }] }, 0), { advance: true }, 1_000)
+  expect(done?.finishedAt).toBe(1_000)
+  expect(isShown(done, 30_999)).toBe(true)
+  expect(isShown(done, 31_000)).toBe(false)
+  expect(isShown(null, 0)).toBe(false)
 })

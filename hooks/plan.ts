@@ -20,14 +20,36 @@ const clean = (value: unknown): PlanStep[] | null => {
 
 const finishedCount = (steps: PlanStep[]): number => steps.filter(s => s.status === 'completed').length
 
+/** How long a finished list stays on show. */
+export const FINISH_SHOW_MS = 30_000
+
+export const isFinished = (plan: Plan): boolean => plan.steps.every(s => s.status === 'completed')
+
+/** Whether the list is drawn: it has an open step, or its last step finished less than FINISH_SHOW_MS ago. */
+export const isShown = (plan: Plan | null, now: number): boolean =>
+  plan !== null && (!isFinished(plan) || (plan.finishedAt !== undefined && now - plan.finishedAt < FINISH_SHOW_MS))
+
+/** When the last step finished: kept while every step stays done, stamped now when they just all became done, none otherwise. */
+const finishedAtOf = (steps: PlanStep[], prev: Plan | null, now: number): number | undefined =>
+  steps.every(s => s.status === 'completed') ? (prev?.finishedAt ?? now) : undefined
+
 export const applyPlan = (prev: Plan | null, value: unknown, now: number): Plan | null => {
   if (typeof value !== 'object' || value === null) return prev
   const input = value as Record<string, unknown>
   if ('items' in input) {
     const steps = clean(input.items)
     if (!steps) return prev
+    if (input.scope === 'continuation' && prev) {
+      // The same task re-sent: its start, pace and step times carry on, matched by exact title,
+      // so a renamed step begins without a time of its own.
+      for (const step of steps) {
+        const spentMs = prev.steps.find(old => old.content === step.content)?.spentMs
+        if (spentMs !== undefined) step.spentMs = spentMs
+      }
+      return { ...prev, steps, finishedAt: finishedAtOf(steps, prev, now) }
+    }
     // A new list keeps its own pace: the last list's steps say nothing about these.
-    return { steps, stepStartedAt: now, durations: [] }
+    return { steps, startedAt: now, stepStartedAt: now, durations: [], finishedAt: finishedAtOf(steps, null, now) }
   }
   if (!prev) return null
 
@@ -51,12 +73,21 @@ export const applyPlan = (prev: Plan | null, value: unknown, now: number): Plan 
   }
 
   const finished = finishedCount(steps) - finishedCount(prev.steps)
-  if (finished <= 0) return { ...prev, steps }
+  if (finished <= 0) return { ...prev, steps, finishedAt: finishedAtOf(steps, prev, now) }
   // shortcut: a prompt the person sends while nothing runs ends the list, so that wait never
   // counts; a wait while agents, background work or a side session run, or before a scheduled
   // wake (cron, ScheduleWakeup), still does. Count only working time if that misleads.
   const each = (now - prev.stepStartedAt) / finished
-  return { steps, stepStartedAt: now, durations: [...prev.durations, ...Array<number>(finished).fill(each)] }
+  steps.forEach((step, i) => {
+    if (step.status === 'completed' && prev.steps[i]?.status !== 'completed') step.spentMs = each
+  })
+  return {
+    ...prev,
+    steps,
+    stepStartedAt: now,
+    durations: [...prev.durations, ...Array<number>(finished).fill(each)],
+    finishedAt: finishedAtOf(steps, prev, now),
+  }
 }
 
 /** Whether the current step was handed to a side session, whose run the band cannot see. */
