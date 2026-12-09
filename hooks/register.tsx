@@ -4,6 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { addUsage, costOf, ordered } from './agents'
 import { applyPlan, currentOf, doneOf, doneShare, etaMs, FINISH_SHOW_MS, isShown, SLIDE_SHOW_MS, slideFrom, wrapUpPlan } from './plan'
 import { MIN_BAR_PX, MIN_SEG_PX, planBarSvg, segPx } from './plan-art'
+import { LABEL_SYSTEM, parseLabels, unlabelled, withLabels } from './labels'
 import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
@@ -779,6 +780,22 @@ const refreshMix = async ($: EngineInterface): Promise<void> => {
   await update($, mix, () => ({ rows, window: breakdown.rawMaxTokens }))
 }
 
+/** Asks Haiku to label the steps that have no label. The answer goes to the list held when it comes, by exact title. */
+const labelSteps = async ($: EngineInterface, list: Plan): Promise<void> => {
+  const titles = unlabelled(list)
+  if (titles.length === 0) return
+  const answer = await $.model.complete({
+    model: 'haiku',
+    effort: 'low',
+    maxTokens: 400,
+    timeoutMs: 8000,
+    system: LABEL_SYSTEM,
+    prompt: JSON.stringify(titles),
+  })
+  const labels = answer.isAnswered ? parseLabels(answer.text, titles.length) : null
+  if (labels) await update($, plan, p => p && withLabels(p, titles, labels))
+}
+
 /** Keeps the time of each skip on disk, the only trace that a compaction would have run. */
 const recordSkip = async ($: EngineInterface, at: number): Promise<void> => {
   try {
@@ -1034,6 +1051,9 @@ export const register: Register = (on, options) => {
       // A list that just finished shows its finish for a while, then goes, unless a later call replaced it.
       // The render hides it by isShown too, for a timer lost to a reload.
       const after = await read($, plan)
+      // Not awaited: the turn goes on, and the pill shows its number alone until the labels come, if they do.
+      const hasList = result.toolUses.some(use => use.name === UPDATE_PLAN && Array.isArray((use.input as Record<string, unknown> | null)?.items))
+      if (hasList && after) void labelSteps($, after).catch(() => null)
       const finishedAt = after?.finishedAt
       if (finishedAt !== undefined && finishedAt !== before?.finishedAt) {
         $.clock.after(FINISH_SHOW_MS, async () => {
