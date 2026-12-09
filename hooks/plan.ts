@@ -74,9 +74,8 @@ export const applyPlan = (prev: Plan | null, value: unknown, now: number): Plan 
 
   const finished = finishedCount(steps) - finishedCount(prev.steps)
   if (finished <= 0) return { ...prev, steps, finishedAt: finishedAtOf(steps, prev, now) }
-  // shortcut: a prompt the person sends while nothing runs ends the list, so that wait never
-  // counts; a wait while agents, background work or a side session run, or before a scheduled
-  // wake (cron, ScheduleWakeup), still does. Count only working time if that misleads.
+  // shortcut: time the model spends waiting on the person counts toward the current step, so the
+  // estimate and the Done total include it; count only working time if that misleads.
   const each = (now - prev.stepStartedAt) / finished
   steps.forEach((step, i) => {
     if (step.status === 'completed' && prev.steps[i]?.status !== 'completed') step.spentMs = each

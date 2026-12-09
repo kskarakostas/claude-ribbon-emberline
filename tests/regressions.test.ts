@@ -150,7 +150,7 @@ const spawnOne = ($: Engine) =>
 
 // The desktop app's own turns come as the SDK host's; Remote Control as the bridge.
 for (const kind of ['composer', 'sdk', 'bridge', 'slack-ping']) {
-  test(`a prompt the person sends (${kind}) while nothing runs ends the last list`, async ($, on) => {
+  test(`a prompt the person sends (${kind}) keeps the list, as the app does`, async ($, on) => {
     await start($, on)
     await say($, { items: ITEMS, scope: 'first_task' })
     await end($, 'aborted')
@@ -158,7 +158,7 @@ for (const kind of ['composer', 'sdk', 'bridge', 'slack-ping']) {
     await say($, { advance: true })
 
     const ui = await band($, true)
-    expect(await ui.find({ type: 'Text', text: /Read the code|Ship it/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /Ship it/ })).toBeDefined()
     await ui.unmount()
   })
 }
@@ -637,16 +637,15 @@ test('a handed-off last step survives the wrap_up too', async ($, on) => {
   await ui.unmount()
 })
 
-test('once past the handed-off step, a prompt typed while nothing runs ends the list again', async ($, on) => {
+test('once past the handed-off step, a prompt typed while nothing runs keeps the list', async ($, on) => {
   await start($, on)
   await say($, { items: HANDED_OFF, scope: 'continuation' })
   await say($, { advance: true })
   await end($, 'answer')
   await submit($)
-  await say($, { advance: true })
 
   const ui = await band($, true)
-  expect(await ui.find({ type: 'Text', text: /Verify the branch, merge|Session fixes/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /Verify the branch, merge/ })).toBeDefined()
   await ui.unmount()
 })
 

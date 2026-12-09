@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { addUsage, costOf, ordered } from './agents'
-import { applyPlan, currentOf, doneOf, etaMs, waitsOnSession, wrapUpPlan } from './plan'
+import { applyPlan, currentOf, doneOf, etaMs, wrapUpPlan } from './plan'
 import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
@@ -729,23 +729,6 @@ const isCounted = async ($: EngineInterface, agentId: string | undefined): Promi
   }
 }
 
-/** Where a prompt comes from when the person sends it: the prompt, the desktop app (an SDK host), Remote Control, Slack. */
-const PERSON = ['composer', 'sdk', 'bridge', 'slack-ping']
-
-/**
- * A prompt the person sends while nothing runs starts a new request, so the last list
- * ends: a task left without wrap_up does not linger, and no step's time spans the wait.
- * A notification, trigger or peer message is not the person; a prompt typed over a
- * running turn carries its `turnId`; while a subagent or background work runs, or the
- * current step waits on a side session, the list is still the one in hand.
- */
-const endIdleList = async ($: EngineInterface, e: { origin?: { kind: string }; turnId?: string }): Promise<void> => {
-  if (!PERSON.includes(e.origin?.kind ?? '') || e.turnId !== undefined) return
-  if ((await read($, agents)).some(a => a.status === 'running')) return
-  if ((await read($, background)).length > 0) return
-  await update($, plan, p => (waitsOnSession(p) ? p : null))
-}
-
 /**
  * A call that starts or stops background work changes the row at once, not at the turn's end.
  * The main agent's alone: a subagent's work reaches the row with the next list. Never throws.
@@ -895,7 +878,6 @@ export const register: Register = (on, options) => {
     if (e.isMeta || e.command) return next(e) // a wake or a slash command is not the person returning
     const now = await $.clock.now()
     await update($, warm, w => ({ ...w, lastPromptAt: now }))
-    await endIdleList($, e)
     return next(e)
   }).catch(($, e, next) => next(e)) // the band never holds up a prompt
 
@@ -1082,8 +1064,7 @@ export const register: Register = (on, options) => {
     void refreshCr($, crState).catch(() => null)
     // The list outlives the turn, as the app's does: a turn woken by an agent sends only
     // progress. wrap_up ticks it done unless its current step waits on a side session,
-    // a new list replaces it, /clear drops it, and so does a prompt typed while nothing
-    // runs (endIdleList).
+    // a new list replaces it, /clear drops it.
     await update($, tools, () => [])
     if (!hasStopList) await update($, background, () => [])
     await refreshMix($)
