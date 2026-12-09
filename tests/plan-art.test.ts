@@ -1,0 +1,119 @@
+import { expect, test } from 'claude-code/testing'
+
+import { ACCENT, USAGE_SCALE } from '../hooks/cache-art'
+import { applyPlan } from '../hooks/plan'
+import { PILL_CHAR_PX, PILL_SHARE, pillText, planBarSvg } from '../hooks/plan-art'
+import type { Plan } from '../types'
+
+const MIN = 60_000
+const SIX = ['First step', 'Second step', 'Third step', 'Fourth step', 'Fifth step', 'Sixth step']
+
+/** A list of these titles, the first running, then `advances` steps moved on, one a minute. */
+const planOf = (titles: string[], advances = 0): Plan => {
+  const items = titles.map((content, i) => ({ content, status: i === 0 ? 'in_progress' : 'pending' }))
+  let plan = applyPlan(null, { items }, 0)!
+  for (let i = 1; i <= advances; i++) plan = applyPlan(plan, { advance: true }, i * MIN)!
+  return plan
+}
+const finished = (titles: string[], at: number): Plan =>
+  applyPlan(planOf(titles), { done: titles.map((_, i) => i + 1) }, at)!
+
+const segs = (source: string): string[] => source.match(/<rect class="seg[^>]*>/g) ?? []
+const num = (tag: string, name: string): number => Number(tag.match(new RegExp(` ${name}="([^"]*)"`))![1])
+const pill = (source: string): string => source.match(/<rect class="pill"[^>]*>/)![0]
+const pillWords = (source: string): string => source.match(/<text class="pill-text"[^>]*>([^<]*)<\/text>/)![1]!
+/** The body of the pattern a segment fills with, or '' for a plain fill. */
+const patternOf = (source: string, seg: string): string => {
+  const id = seg.match(/fill="url\(#([^)]*)\)"/)?.[1]
+  return id ? source.match(new RegExp(`<pattern id="${id}"[\\s\\S]*?</pattern>`))![0] : ''
+}
+
+test('one segment per step', async () => {
+  expect(segs(planBarSvg(planOf(SIX), 400, false).source).length).toBe(6)
+})
+
+test('segment states: done dotted in the accent, the current one apart, the rest plain; all green when finished', async () => {
+  const source = planBarSvg(planOf(SIX, 4), 400, false).source
+  const s = segs(source)
+  for (const seg of s.slice(0, 4)) expect(patternOf(source, seg)).toContain(`fill="${ACCENT}"`)
+  const done = s[0]!.match(/fill="([^"]*)"/)![1]
+  for (const seg of s.slice(1, 4)) expect(seg).toContain(`fill="${done}"`)
+  expect(s[4]).not.toContain(`fill="${done}"`)
+  expect(patternOf(source, s[4]!)).toContain(`fill="${ACCENT}"`)
+  expect(patternOf(source, s[5]!)).toBe('')
+
+  const end = planBarSvg(finished(SIX, 18 * MIN), 400, false).source
+  for (const seg of segs(end)) expect(patternOf(end, seg)).toContain(`fill="${USAGE_SCALE.green}"`)
+  expect(pill(end)).toContain(`stroke="${USAGE_SCALE.green}"`)
+  expect(end).not.toContain(ACCENT)
+})
+
+test('the pill names the current step by position', async () => {
+  expect(pillText(planOf(SIX, 4))).toBe('5/6 · Fifth step')
+})
+
+test('the finish pill', async () => {
+  expect(pillText(finished(SIX, 18 * MIN))).toBe('Done · 6 steps in 18m')
+  expect(pillText(finished(['Only step'], 5 * MIN))).toBe('Done · 1 step in 5m')
+})
+
+test('the pill clips to 45% of the track', async () => {
+  const words = pillWords(planBarSvg(planOf(['x'.repeat(200)]), 400, false).source)
+  expect([...words].length).toBeLessThanOrEqual(Math.floor((400 * PILL_SHARE) / PILL_CHAR_PX))
+  expect(words.endsWith('…')).toBe(true)
+})
+
+test('text is escaped', async () => {
+  const source = planBarSvg(planOf(['a <b> & "c"']), 400, false).source
+  expect(source).toContain('a &lt;b&gt; &amp; &quot;c&quot;')
+  expect(source).not.toContain('<b>')
+})
+
+test('the pill stays inside the track', async () => {
+  const long = SIX.map(t => `${t} with a longer title`)
+  const first = pill(planBarSvg(planOf(long), 400, false).source)
+  expect(num(first, 'x')).toBeGreaterThanOrEqual(0)
+  const last = pill(planBarSvg(planOf(long, 5), 400, false).source)
+  expect(num(last, 'x') + num(last, 'width')).toBeLessThanOrEqual(400)
+})
+
+test('each segment carries its tip', async () => {
+  const source = planBarSvg(planOf(['Read the code', 'Write the tests', 'Ship it'], 1), 400, false).source
+  expect(source).toContain('<title>Read the code, 1m</title>')
+  expect(source).toContain('<title>Write the tests, running</title>')
+  expect(source).toContain('<title>Ship it, next</title>')
+})
+
+test('a reopened step drops its old time; a step done without one reads done', async () => {
+  let plan = planOf(['Read the code', 'Write the tests'], 1)
+  plan = applyPlan(plan, { start: 1 }, 2 * MIN)!
+  plan = applyPlan(plan, { items: [{ content: 'Read the code', status: 'pending' }, { content: 'New step', status: 'completed' }], scope: 'continuation' }, 3 * MIN)!
+  const source = planBarSvg(plan, 400, false).source
+  expect(source).toContain('<title>Read the code, running</title>')
+  expect(source).toContain('<title>New step, done</title>')
+})
+
+test('motion only when moving', async () => {
+  expect(planBarSvg(planOf(SIX, 2), 400, true).source).toContain('@keyframes')
+  expect(planBarSvg(planOf(SIX, 2), 400, false).source).not.toContain('@keyframes')
+})
+
+test('equal inputs give an equal drawing', async () => {
+  const plan = planOf(SIX, 2)
+  expect(planBarSvg(plan, 400, true).source).toBe(planBarSvg(plan, 400, true).source)
+  expect(planBarSvg(plan, 400, false).source).toBe(planBarSvg(plan, 400, false).source)
+})
+
+test('many steps fit', async () => {
+  const titles = Array.from({ length: 30 }, (_, i) => `Step ${i + 1}`)
+  const s = segs(planBarSvg(planOf(titles, 10), 160, false).source)
+  expect(s.length).toBe(30)
+  for (const seg of s) {
+    expect(num(seg, 'width')).toBeGreaterThanOrEqual(2)
+    expect(num(seg, 'x') + num(seg, 'width')).toBeLessThanOrEqual(160 + 1e-9)
+  }
+})
+
+test('the alt says the pill and the count done', async () => {
+  expect(planBarSvg(planOf(SIX, 4), 400, false).alt).toBe('5/6 · Fifth step, 4 of 6 steps done')
+})
