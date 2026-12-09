@@ -8,6 +8,7 @@ import { contextPanelSvg } from '../hooks/context-art'
 
 import { applyPlan, etaMs } from '../hooks/plan'
 import { runningLabel } from '../hooks/running'
+import type { Plan } from '../types'
 
 const NOW = Date.parse('2098-12-31T22:00:00Z')
 const MIN = 60_000
@@ -23,7 +24,7 @@ const TWO = [
   { kind: 'five_hour', percentUsed: 18, resetsAt: '2099-01-01T01:00:00Z' },
 ]
 const props = (isWorking: boolean, bodyColumns = 120) =>
-  ({ hasSurvey: false, isWorking, maxRows: 8, bodyColumns, scroll: { offset: 0, bodyRows: 8 }, view: {} }) as const
+  ({ hasSurvey: false, isCollapsed: false, isWorking, maxRows: 8, bodyColumns, scroll: { offset: 0, bodyRows: 8 }, view: {} }) as const
 
 type Options = { tokens?: number; usage?: typeof HIT | null; rateLimits?: SessionRateLimit[]; cost?: number; categories?: object[]; hold?: Promise<void>; toolResult?: (e: { tool: string }) => object }
 
@@ -113,11 +114,13 @@ const reply = async ($: Engine) => {
 }
 const band = ($: Engine, isWorking = false, bodyColumns = 120) =>
   $.ui.mount({ plugin: 'emberline', surface: 'desktop', component: 'AbovePrompt', props: props(isWorking, bodyColumns) })
+/** What the helpers below read of a mount, on any surface. */
+type Found = Pick<Mounted, 'find' | 'findAll'>
 /** Whether the band shows this, as text or in the bar's alt. */
-const planSeen = async (ui: Mounted, re: RegExp): Promise<boolean> =>
+const planSeen = async (ui: Found, re: RegExp): Promise<boolean> =>
   (await ui.find({ type: 'Text', text: re })) !== undefined || (await ui.findAll({ type: 'Svg' })).some(s => re.test(String(s.props.alt)))
 /** The plan bar's drawing, told from the tick bars by its segments. */
-const planBar = async (ui: Mounted) => (await ui.findAll({ type: 'Svg' })).find(s => String(s.props.source).includes('class="seg'))
+const planBar = async (ui: Found) => (await ui.findAll({ type: 'Svg' })).find(s => String(s.props.source).includes('class="seg'))
 
 // The app keeps its list until wrap_up or a new list; a woken turn sends only progress.
 for (const reason of ['aborted', 'error', 'answer']) {
@@ -1079,7 +1082,8 @@ test('the running label sits beside the bar when it fits, under it when not', as
   expect(busy).toMatch(/\+\d more$/)
   expect(busy.length).toBeLessThanOrEqual(40)
   expect(await wide.find({ key: 'busy-row' })).toBeUndefined()
-  const besidePx = (120 - 2 - SLOT - busy.length * 0.82 - 3.2) * 7.85
+  // The label's slot is fixed at its widest, 40 characters, with the separator before it.
+  const besidePx = (120 - 2 - SLOT - 40 * 0.82 - 3.2) * 7.85
   expect(Math.abs(Number((await planBar(wide))?.props.width) - besidePx)).toBeLessThanOrEqual(1)
   await wide.unmount()
   // 34 cells: the bar alone has 161 px, beside even a short label under 160, so the label goes under it.
@@ -1090,6 +1094,53 @@ test('the running label sits beside the bar when it fits, under it when not', as
   await narrow.unmount()
   release()
   await Promise.all(calls)
+})
+
+// The label's age ticks (31s, then 1m): the bar beside it must keep its width and drawing, or the frame reloads.
+test('the bar keeps its width and drawing as the running label beside it ages', async ($, on) => {
+  let release = () => {}
+  const hold = new Promise<void>(r => { release = r })
+  const { clock } = await start($, on, { hold })
+  await say($, { items: ITEMS, scope: 'first_task' })
+  const call = tool($, 'Bash')
+  await clock.advance(31_000)
+
+  const ui = await band($, true, 120)
+  expect(await ui.find({ type: 'Text', text: /^Bash 31s$/ })).toBeDefined()
+  expect(await ui.find({ key: 'busy-row' })).toBeUndefined()
+  const a = await planBar(ui)
+  await clock.advance(30_000)
+  await ui.redraw() // the tick at 60 s: start() answers its invalidate, so the test draws in its place
+  expect(await ui.find({ type: 'Text', text: /^Bash 1m$/ })).toBeDefined()
+  const b = await planBar(ui)
+  expect(a).toBeDefined()
+  expect(b?.props.width).toBe(a?.props.width)
+  expect(b?.props.source).toBe(a?.props.source)
+  await ui.unmount()
+  release()
+  await call
+})
+
+test('a running bar holds the label slot before any label shows', async ($, on) => {
+  let release = () => {}
+  const hold = new Promise<void>(r => { release = r })
+  const { clock } = await start($, on, { hold })
+  await say($, { items: ITEMS, scope: 'first_task' })
+
+  const ui = await band($, true, 120)
+  expect(await ui.find({ type: 'Text', text: /^Bash/ })).toBeUndefined()
+  const a = await planBar(ui)
+  const call = tool($, 'Bash')
+  await clock.advance(31_000)
+  await ui.redraw() // the tick, as above
+  expect(await ui.find({ type: 'Text', text: /^Bash 31s$/ })).toBeDefined()
+  const b = await planBar(ui)
+  expect(a).toBeDefined()
+  expect(b?.props.width).toBe(a?.props.width)
+  expect(b?.props.source).toBe(a?.props.source)
+  await ui.unmount()
+  release()
+  await call
 })
 
 test('the ribbon shows the session cost when there is room', async ($, on) => {
@@ -1386,6 +1437,54 @@ test('the finish timer leaves a list that replaced the finished one', async ($, 
   const ui = await band($, false)
   expect(await planSeen(ui, /Next task/)).toBe(true)
   await ui.unmount()
+})
+
+// A reload loses the finish timer and keeps the list: one finished long ago, as the render hides it.
+const DONE_STEPS = ITEMS.map(s => ({ content: s.content, status: 'completed' as const }))
+const STALE: Plan = { steps: DONE_STEPS, startedAt: NOW - 20 * MIN, stepStartedAt: NOW - 10 * MIN, durations: [10 * MIN, 10 * MIN], finishedAt: NOW - 10 * MIN }
+/** A list held before a reload: the band reads it until the band first writes the list. */
+const seedPlan = (on: On, value: unknown) => {
+  let isHeld = true
+  on('state.get', (_, e, next) => (isHeld && e.plugin === 'emberline' && e.key === 'plan' ? ({ value: { value, version: 0 } } as never) : next(e)))
+  on('state.set', (_, e, next) => {
+    if (e.plugin === 'emberline' && e.key === 'plan') isHeld = false
+    return next(e)
+  })
+}
+
+test('a finished list whose timer was lost is not reopened by a stray progress call', async ($, on) => {
+  seedPlan(on, STALE)
+  await start($, on)
+  await say($, { start: 1 })
+  await say($, { advance: true })
+  const ui = await band($, false)
+  expect(await planSeen(ui, /Read the code|Ship it|Done/)).toBe(false)
+  await ui.unmount()
+})
+
+test('a continuation re-send after a lost timer starts a list of its own', async ($, on) => {
+  seedPlan(on, STALE)
+  const { clock } = await start($, on)
+  await say($, { items: ITEMS, scope: 'continuation' })
+  await clock.advance(2 * MIN)
+  await say($, { advance: true })
+  await say($, { advance: true })
+  const ui = await band($, false)
+  expect(await planSeen(ui, /^Done · 2 steps in 2m/)).toBe(true)
+  await ui.unmount()
+})
+
+// A list stored by v1.8.7 has no startedAt: after a hot reload its finish times from its last step.
+test('a finish stored without a start reads a time, as text and as the bar', async ($, on) => {
+  const { startedAt: _, ...old } = { ...STALE, finishedAt: NOW, stepStartedAt: NOW - 5 * MIN }
+  seedPlan(on, old)
+  await start($, on)
+  const text = await textBand($, false)
+  expect((await text.find({ type: 'Text', text: /^✓ All 2 steps done in/ }))?.text).toBe('✓ All 2 steps done in 5m')
+  await text.unmount()
+  const drawn = await band($, false)
+  expect(await planSeen(drawn, /^Done · 2 steps in 5m/)).toBe(true)
+  await drawn.unmount()
 })
 
 // Finished 10 s in, so the timer fires at 40 s, between the 30-second ticks: only its own redraw can clear the mount.

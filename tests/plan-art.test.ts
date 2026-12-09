@@ -71,10 +71,10 @@ test('text is escaped', async () => {
 
 // Titles are model-written: a control character or a lone surrogate would make the SVG ill-formed.
 test('characters XML 1.0 forbids are dropped; tab, line breaks and whole emoji stay', async () => {
-  const source = planBarSvg(planOf(['a\u0000b\u0001c\u001fd\ud800e\udc00fg\th\ni\u{1F600}j']), 400, false).source
-  expect(source).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/)
+  const source = planBarSvg(planOf(['a\u0000b\u0001c\u001fd\ud800e\udc00fg\th\ni\u{1F600}j\u{FFFE}k\u{FFFF}l']), 400, false).source
+  expect(source).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u{FFFE}\u{FFFF}]/u)
   expect(source).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/)
-  expect(source).toContain('abcdefg\th\ni\u{1F600}j')
+  expect(source).toContain('abcdefg\th\ni\u{1F600}jkl')
 })
 
 test('a pill with no room keeps one character', async () => {
@@ -117,6 +117,20 @@ test('a reopened step drops its old time; a step done without one reads done', a
 test('motion only when moving', async () => {
   expect(planBarSvg(planOf(SIX, 2), 400, true).source).toContain('@keyframes')
   expect(planBarSvg(planOf(SIX, 2), 400, false).source).not.toContain('@keyframes')
+})
+
+// The sweep crosses the lit segments: hovering it must still reach the segment's tip under it.
+test('the sweep takes no hover', async () => {
+  const source = planBarSvg(planOf(SIX, 2), 400, true).source
+  expect(source).toMatch(/<g clip-path="url\(#pb-lit\)" pointer-events="none">/)
+})
+
+// A list stored by v1.8.7 has no startedAt; after a hot reload its finish must still read a time.
+test('a finished list stored without a start times from its last step', async () => {
+  const { startedAt: _, ...old } = finished(['Read the code', 'Ship it'], 18 * MIN)
+  const plan = { ...old, stepStartedAt: 10 * MIN } as unknown as Plan
+  expect(pillText(plan)).toBe('Done · 2 steps in 8m')
+  expect(planBarSvg(plan, 400, false).source).not.toContain('NaN')
 })
 
 test('equal inputs give an equal drawing', async () => {

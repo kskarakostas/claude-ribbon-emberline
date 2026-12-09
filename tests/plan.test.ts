@@ -34,7 +34,7 @@ const call = async ($: Engine, name: string, input: object) => {
 const band = ($: Engine, isWorking: boolean) =>
   $.ui.mount({ plugin: 'emberline', surface: 'desktop', component: 'AbovePrompt', props: props(isWorking) })
 /** Whether the band shows this, as text or in the bar's alt. */
-const planSeen = async (ui: Mounted, re: RegExp): Promise<boolean> =>
+const planSeen = async (ui: Pick<Mounted, 'find' | 'findAll'>, re: RegExp): Promise<boolean> =>
   (await ui.find({ type: 'Text', text: re })) !== undefined || (await ui.findAll({ type: 'Svg' })).some(s => re.test(String(s.props.alt)))
 
 test('a plan shows its current step and count while a turn runs', async ($, on) => {

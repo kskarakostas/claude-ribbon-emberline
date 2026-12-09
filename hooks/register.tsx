@@ -1022,9 +1022,12 @@ export const register: Register = (on, options) => {
     if (!agentId) {
       const now = await $.clock.now()
       const before = (await read($, plan))?.finishedAt
+      // A list the render no longer shows is gone, though a timer lost to a reload left it held:
+      // a stray progress call must not reopen it, nor a continuation inherit its start.
+      const live = (p: Plan | null): Plan | null => (p && isShown(p, now) ? p : null)
       for (const use of result.toolUses) {
-        if (use.name === UPDATE_PLAN) await update($, plan, p => applyPlan(p, use.input as Record<string, unknown>, now))
-        if (use.name === WRAP_UP) await update($, plan, p => wrapUpPlan(p, now))
+        if (use.name === UPDATE_PLAN) await update($, plan, p => applyPlan(live(p), use.input as Record<string, unknown>, now))
+        if (use.name === WRAP_UP) await update($, plan, p => wrapUpPlan(live(p), now))
       }
       // A list that just finished shows its finish for a while, then goes, unless a later call replaced it.
       // The render hides it by isShown too, for a timer lost to a reload.
@@ -1201,11 +1204,18 @@ export const register: Register = (on, options) => {
     const labelOf = (max: number) => runningLabel(toolRuns, crew, bgRuns, now, max)
     let busy: string | null
     let busyBeside: boolean
-    if (isDrawn) {
-      // Beside the bar the label takes at most a third, while the bar keeps its minimum; else its own row.
-      const short = labelOf(Math.floor(columns / 3))
-      busyBeside = short !== null && fits(trackPx(short.length * DRAWN_TEXT + DRAWN_SEP))
-      busy = busyBeside ? short : labelOf(columns - 2)
+    // While something runs, the label beside the bar gets a fixed slot, a third of the band at its widest,
+    // held with or without a label, so the label's ticking age never moves the bar's width or drawing.
+    const slotChars = Math.floor(columns / 3)
+    const slotCells = slotChars * DRAWN_TEXT + DRAWN_SEP
+    const hasSlot = isDrawn && isActive && fits(trackPx(slotCells))
+    if (hasSlot) {
+      busy = labelOf(slotChars)
+      busyBeside = busy !== null
+    } else if (isDrawn) {
+      // No slot: still, or the bar would not keep its minimum beside it. The label takes its own row.
+      busy = labelOf(columns - 2)
+      busyBeside = false
     } else {
       // One line: alone it spans the band; beside a plan step it takes at most a third, and
       // leaves the step its 12 cells. Short of that it moves to its own row under the step.
@@ -1221,7 +1231,7 @@ export const register: Register = (on, options) => {
       const total = shown.steps.length
       let parts
       if (isDrawn && Svg) {
-        const b = planBarSvg(shown, trackPx(busyBeside && busy ? busy.length * DRAWN_TEXT + DRAWN_SEP : 0), isActive)
+        const b = planBarSvg(shown, trackPx(hasSlot ? slotCells : 0), isActive)
         parts = [
           // Interactive only on the desktop, where the frame gives each segment its hover tip.
           <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={e.surface === 'desktop'} />,
@@ -1236,8 +1246,8 @@ export const register: Register = (on, options) => {
           eta ? <Text key="plan-eta" color={MUTED}> · ~{fmtSpan(eta)} left</Text> : null,
         ]
       } else {
-        // The same total as the bar's pill: a finished list always has finishedAt.
-        const spent = (shown.finishedAt ?? shown.stepStartedAt) - shown.startedAt
+        // The same total as the bar's pill: a finished list always has finishedAt; one stored by v1.8.7 has no startedAt.
+        const spent = (shown.finishedAt ?? shown.stepStartedAt) - (shown.startedAt ?? shown.stepStartedAt)
         parts = [<Text key="plan-done" color={USAGE_SCALE.green}>{`✓ All ${total} step${total === 1 ? '' : 's'} done in ${fmtSpan(spent)}`}</Text>]
       }
       planRow = (

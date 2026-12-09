@@ -34,8 +34,9 @@ const PILL_FILL = '#1e1e1e'
 const SWEEP_W = 48
 const SWEEP_S = 2.2
 
-/** What XML 1.0 forbids that a title may carry: C0 controls but tab and line breaks, and a surrogate without its pair. */
-const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+/** What XML 1.0 forbids that a title may carry: C0 controls but tab and line breaks, U+FFFE and U+FFFF, and a surrogate without its pair. */
+// Matched by code point (the u flag), so a surrogate pair is one character and only a lone half matches.
+const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u{FFFE}\u{FFFF}]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/gu
 // Titles are model-written, so anything XML cannot carry is dropped rather than left to break the drawing.
 const esc = (text: string): string =>
   text.replace(NOT_XML, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -53,7 +54,8 @@ export const pillText = (plan: Plan): string => {
   if (isFinished(plan) || !current) {
     const n = plan.steps.length
     // A finished list always has finishedAt from applyPlan; its last step's start is the same moment otherwise.
-    const total = (plan.finishedAt ?? plan.stepStartedAt) - plan.startedAt
+    // A list stored before startedAt existed (v1.8.7) times from its last step's start instead.
+    const total = (plan.finishedAt ?? plan.stepStartedAt) - (plan.startedAt ?? plan.stepStartedAt)
     return `Done · ${n} step${n === 1 ? '' : 's'} in ${fmtSpan(total)}`
   }
   return `${plan.steps.indexOf(current) + 1}/${plan.steps.length} · ${current.content}`
@@ -104,7 +106,7 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean): { so
   })
 
   // The sweep: a soft light band crossing the finished and current segments, clipped to them.
-  // It moves in a group under the clip, so the clip itself stays put.
+  // It moves in a group under the clip, so the clip itself stays put. Hover passes through to the segments.
   if (isMoving && lit) {
     defs +=
       `<clipPath id="pb-lit">${lit}</clipPath>` +
@@ -114,7 +116,7 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean): { so
       `<style>.sweep{animation:pb-sweep ${SWEEP_S}s linear infinite}` +
       `@keyframes pb-sweep{from{transform:translateX(${-SWEEP_W}px)}to{transform:translateX(${px(litRight)}px)}}` +
       '@media (prefers-reduced-motion:reduce){.sweep{animation:none;opacity:0}}</style>' +
-      `<g clip-path="url(#pb-lit)"><rect class="sweep" x="0" y="${TRACK_Y}" width="${SWEEP_W}" height="${TRACK_H}" fill="url(#pb-shine)"/></g>`
+      `<g clip-path="url(#pb-lit)" pointer-events="none"><rect class="sweep" x="0" y="${TRACK_Y}" width="${SWEEP_W}" height="${TRACK_H}" fill="url(#pb-shine)"/></g>`
   }
 
   // The pill: its words clipped so it stays within PILL_SHARE of the track, centred on the
