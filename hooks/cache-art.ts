@@ -163,7 +163,9 @@ export const ticksSvg = (percent: number, width: number, colour: string): { sour
 // measure text, so each chip's size was measured once, in Outfit: width = the word plus 0.62 em of
 // padding each side, height 1.65 em. The chip now draws in the system sans (it may not embed Outfit);
 // the word stays centred, so a slightly wider face eats into the padding.
-// shortcut: sizes measured for Outfit; measure again in the desktop's system sans if WARM or COLD crowds its edges.
+// shortcut: sizes and text positions in the chip, card, price strip and context panel were set for Outfit;
+// in the system sans (Noto on Linux) the chips fit and the context total runs about 14 px longer.
+// Measure again on the desktop if any text crowds its neighbour.
 const CHIP: Record<string, { w: number; h: number }> = {
   'WARM@13': { w: 63, h: 21 },
   'COLD@13': { w: 58, h: 21 },

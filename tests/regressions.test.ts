@@ -525,6 +525,7 @@ test('the context panel embeds no font, and still sets its text in a sans', asyn
   const view = { mode: 'warm', idle: '1m', idleMin: 1, tokens: 358_000, window: 1_000_000, mine: 'opus', model: 'claude-opus-5-5', ttlMin: 60 } as const
   for (const src of [pricesSvg(view).source, cardSvg(view).source]) {
     expect(src).not.toContain('@font-face')
+    expect(src).not.toContain('data:')
     expect(src).toContain('font-family:system-ui')
   }
 })
@@ -1552,11 +1553,15 @@ test('the bar is drawn interactive on the desktop', async ($, on) => {
 
   const desktop = await band($, true)
   expect((await planBar(desktop))?.props.isInteractive).toBe(true)
+  // Interactive, it may carry Outfit; a drawing that is not interactive shows its alt text if it embeds a font.
+  expect(String((await planBar(desktop))?.props.source)).toContain('@font-face')
   await desktop.unmount()
   const mobile = await $.ui.mount({ plugin: 'emberline', surface: 'mobile', component: 'AbovePrompt', props: props(true) })
   const bar = await planBar(mobile)
   expect(bar).toBeDefined()
   expect(bar?.props.isInteractive).toBeFalsy()
+  expect(String(bar?.props.source)).not.toContain('@font-face')
+  expect(String(bar?.props.source)).not.toContain('data:')
   await mobile.unmount()
 })
 

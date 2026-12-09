@@ -1224,10 +1224,11 @@ export const register: Register = (on, options) => {
       const total = shown.steps.length
       let parts
       if (isDrawn && Svg) {
-        const b = planBarSvg(shown, trackPx, isActive)
+        // Interactive only on the desktop, where the frame gives each segment its hover tip and may carry Outfit.
+        const isFrame = e.surface === 'desktop'
+        const b = planBarSvg(shown, trackPx, isActive, isFrame)
         parts = [
-          // Interactive only on the desktop, where the frame gives each segment its hover tip.
-          <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={e.surface === 'desktop'} />,
+          <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={isFrame} />,
           etaText ? <Text key="plan-eta" color={MUTED}>{etaText}</Text> : null,
         ]
       } else if (step) {
