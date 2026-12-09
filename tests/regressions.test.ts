@@ -1425,9 +1425,8 @@ test('the progress bar fills with the steps done', async ($, on) => {
 
   const ui = await band($, true)
   const plan = (await ui.findAll({ type: 'Svg' })).find(s => s.props.alt === '2/2 · Ship it, 1 of 2 steps done')
-  const source = String(plan?.props.source)
-  expect(source.split('class="seg done"').length - 1).toBe(1)
-  expect(source.split('class="seg current"').length - 1).toBe(1)
+  const fill = Number(String(plan?.props.source).match(/<rect class="fill"[^>]* width="([^"]*)"/)?.[1])
+  expect(fill).toBe(Number(plan?.props.width) / 2)
   await ui.unmount()
 })
 

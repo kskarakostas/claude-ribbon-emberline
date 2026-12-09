@@ -1225,9 +1225,9 @@ export const register: Register = (on, options) => {
       const total = shown.steps.length
       let parts
       if (isDrawn && Svg) {
-        // Interactive only on the desktop, where the frame gives each segment its hover tip and may carry Outfit.
+        // Interactive only on the desktop, where the frame gives each step its hover tip and may carry Outfit.
         const isFrame = e.surface === 'desktop'
-        const b = planBarSvg(shown, trackPx, isActive, isFrame)
+        const b = planBarSvg(shown, trackPx, isActive, { embed: isFrame })
         parts = [
           <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={isFrame} />,
           etaText ? <Text key="plan-eta" color={MUTED}>{etaText}</Text> : null,

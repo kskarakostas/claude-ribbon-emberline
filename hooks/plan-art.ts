@@ -1,74 +1,76 @@
-// The task list as one bar: a segment per step, a pill riding the bar at the current
-// step, green when the list is finished. Pure: returns an SVG string the band hands to
-// Svg. The source depends only on the list, the width and the motion flag, never on a
-// clock, so a redraw with nothing changed gives the same string and the sweep runs on.
+// The task list as one bar: dots fill it to the share of steps done, a solid pill rides
+// their end, and all of it is green when the list is finished. Pure: returns an SVG string
+// the band hands to Svg. The source depends only on what it is given, never on a clock, so
+// a redraw with nothing changed gives the same string and the dots twinkle on.
 
-import { ACCENT, EMPTY, svgDoc, TEXT, USAGE_SCALE } from './cache-art'
-import { currentOf, doneOf, isFinished } from './plan'
+import { ACCENT, EMPTY, INK, MUTED, svgDoc, USAGE_SCALE, WARN } from './cache-art'
+import { currentOf, doneOf, doneShare, isFinished } from './plan'
 import { fmtSpan } from './running'
 import type { Plan, PlanStep } from '../types'
 
-/** The drawing's height: the pill's, with the 14 px track centred in it. */
+/** The drawing's height, the track's and the pill's. */
 export const BAR_H = 18
 /** Under this the band draws the text row instead. */
 export const MIN_BAR_PX = 160
-/** A segment narrower than this cannot be told apart, so the band draws the text row instead. */
+/** A step narrower than this cannot be told apart, so the band draws the text row instead. */
 export const MIN_SEG_PX = 2
-/** The pill takes at most this share of the track. */
+/** The pill with its label takes at most this share of the track. */
 export const PILL_SHARE = 0.45
 
-const TRACK_Y = 2
-const TRACK_H = 14
-const RADIUS = 4
-const GAP = 3
-/** Under this a segment's gaps fall to TIGHT_GAP. */
-const ROOMY_SEG = 6
-const TIGHT_GAP = 1
+const RADIUS = BAR_H / 2
 const DOT_GRID = 4
 const DOT_R = 1.1
+const MARK_R = 1.5
 export const PILL_PAD = 8
 const PILL_FONT = 11.5
-const PILL_FILL = '#1e1e1e'
-const SWEEP_W = 48
-const SWEEP_S = 2.2
+/** Between the pill's number and its label. */
+const LABEL_GAP = 5
+const SLIDE_S = 0.6
 
 /** What XML 1.0 forbids that a title may carry: C0 controls but tab and line breaks, U+FFFE and U+FFFF, and a surrogate without its pair. */
 // Matched by code point (the u flag), so a surrogate pair is one character and only a lone half matches.
 const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u{FFFE}\u{FFFF}]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/gu
 // Titles are model-written, so anything XML cannot carry is dropped rather than left to break the drawing.
-const esc = (text: string): string =>
+export const esc = (text: string): string =>
   text.replace(NOT_XML, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 /** Two decimals, so float noise stays out of the source. */
 const px = (v: number): number => Math.round(v * 100) / 100
 
-/** The gap between `n` segments across `widthPx`: GAP, or TIGHT_GAP once a segment would fall under ROOMY_SEG. */
-const gapOf = (n: number, widthPx: number): number => ((widthPx - GAP * (n - 1)) / n < ROOMY_SEG ? TIGHT_GAP : GAP)
-/** A segment's width for `n` steps across `widthPx`. */
-export const segPx = (n: number, widthPx: number): number => (widthPx - gapOf(n, widthPx) * (n - 1)) / n
+/** A step's width for `n` steps across `widthPx`. */
+export const segPx = (n: number, widthPx: number): number => widthPx / n
 
-/** What the pill says, unclipped: the current step by position, or the finish and its total time. */
+/** How long a finished list took. */
+// A finished list always has finishedAt from applyPlan; its last step's start is the same moment otherwise.
+// A list stored before startedAt existed (v1.8.7) times from its last step's start instead.
+const totalText = (plan: Plan): string => fmtSpan((plan.finishedAt ?? plan.stepStartedAt) - (plan.startedAt ?? plan.stepStartedAt))
+
+/** The current step by position, as `5/6`. */
+const numberOf = (plan: Plan, current: PlanStep): string => `${plan.steps.indexOf(current) + 1}/${plan.steps.length}`
+
+/** The alt's words: the current step by position and title, or the finish and its total time. */
 export const pillText = (plan: Plan): string => {
   const current = currentOf(plan)
-  if (isFinished(plan) || !current) {
-    const n = plan.steps.length
-    // A finished list always has finishedAt from applyPlan; its last step's start is the same moment otherwise.
-    // A list stored before startedAt existed (v1.8.7) times from its last step's start instead.
-    const total = (plan.finishedAt ?? plan.stepStartedAt) - (plan.startedAt ?? plan.stepStartedAt)
-    return `Done · ${n} step${n === 1 ? '' : 's'} in ${fmtSpan(total)}`
-  }
-  return `${plan.steps.indexOf(current) + 1}/${plan.steps.length} · ${current.content}`
+  if (current) return `${numberOf(plan, current)} · ${current.content}`
+  const n = plan.steps.length
+  return `Done · ${n} step${n === 1 ? '' : 's'} in ${totalText(plan)}`
 }
 
-/** A segment's hover text. A reopened step may still carry its old time, so only a completed one shows it. */
+/** What the pill says: the current step's position and its label, if it has one, or the finish and its total time. */
+export const pillWords = (plan: Plan): { number: string; label: string } => {
+  const current = currentOf(plan)
+  return current ? { number: numberOf(plan, current), label: current.label ?? '' } : { number: `Done in ${totalText(plan)}`, label: '' }
+}
+
+/** A step's hover text. A reopened step may still carry its old time, so only a completed one shows it. */
 export const stepTip = (step: PlanStep, isCurrent: boolean): string => {
   if (step.status === 'completed') return `${step.content}, ${step.spentMs !== undefined ? fmtSpan(step.spentMs) : 'done'}`
   return `${step.content}, ${isCurrent ? 'running' : 'next'}`
 }
 
-/** How wide the pill's words are drawn, in px. The mod cannot measure text, so each letter counts by its kind, in em. */
+/** How wide words are drawn at `size`, in px. The mod cannot measure text, so each letter counts by its kind, in em. */
 // shortcut: set on semibold Ubuntu Sans, what the desktop draws: over 7024 real step titles (2026-12-09) it ran
 // 4 px under to 15 px over. Measure again if the app's font changes and words crowd the pill's ends.
-export const textPx = (text: string): number => {
+export const textPx = (text: string, size = PILL_FONT): number => {
   let em = 0
   for (const c of text) {
     em += " iIjl.,:;'|!·`".includes(c)
@@ -84,80 +86,93 @@ export const textPx = (text: string): number => {
               ? 1.1
               : 0.56
   }
-  return em * PILL_FONT
+  return em * size
 }
 
-/** The dot fill: a dark tint of the colour under dots of it, the dots fainter for the current step. */
-const dots = (id: string, colour: string, opacity: number): string =>
-  `<pattern id="${id}" width="${DOT_GRID}" height="${DOT_GRID}" patternUnits="userSpaceOnUse">` +
-  `<rect width="${DOT_GRID}" height="${DOT_GRID}" fill="${colour}" fill-opacity=".16"/>` +
-  `<circle cx="${DOT_GRID / 2}" cy="${DOT_GRID / 2}" r="${DOT_R}" fill="${colour}" fill-opacity="${opacity}"/></pattern>`
+/** A grid point's fixed number, 0 to 1: which dots are drawn comes from it, so equal inputs draw alike. */
+const hash = (x: number, y: number): number => {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263)
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32
+}
 
-/** `embed` carries Outfit inside the drawing: only for one drawn interactive (the desktop), see `svgDoc`. */
-export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean, embed = false): { source: string; w: number; h: number; alt: string } => {
+/** The dots left of `end`, sparse at the left edge and dense at `end`: three paths, so each can twinkle at its own speed. */
+const dotPaths = (end: number): string => {
+  const groups = ['', '', '']
+  for (let x = DOT_GRID - 1; x < end; x += DOT_GRID) {
+    const density = 0.22 + 0.78 * (x / end) ** 1.3
+    // A dot is a stroke of no length with round caps: the shortest source for one.
+    for (let y = DOT_GRID - 1; y < BAR_H; y += DOT_GRID) if (hash(x, y) < density) groups[Math.floor(hash(y, x) * 3)] += `M${x} ${y}h0`
+  }
+  return groups.map((d, i) => `<path class="dots t${i}" d="${d}"/>`).join('')
+}
+
+/**
+ * `embed` carries Outfit inside the drawing: only for one drawn interactive (the desktop), see `svgDoc`.
+ * `slideFrom` is the share done the fill and the pill slide from, once. `isAsking` turns an open list amber.
+ */
+export type BarOptions = { embed?: boolean; slideFrom?: number; isAsking?: boolean }
+
+/** The bar as a drawing. `isMoving` twinkles its dots. */
+export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean, opts: BarOptions = {}): { source: string; w: number; h: number; alt: string } => {
+  const { embed = false, slideFrom } = opts
   const finished = isFinished(plan)
-  const colour = finished ? USAGE_SCALE.green : ACCENT
-  const current = finished ? undefined : currentOf(plan)
+  const current = currentOf(plan)
+  const isAsking = opts.isAsking === true && !finished
+  const colour = finished ? USAGE_SCALE.green : isAsking ? WARN : ACCENT
   const n = plan.steps.length
-  const gap = gapOf(n, widthPx)
-  const seg = segPx(n, widthPx)
+  const share = doneShare(plan)
+  const end = px(widthPx * share)
+  const slides = slideFrom !== undefined && slideFrom !== share
+  const slide = slides ? ' class="slide"' : ''
 
-  let defs = dots('pb-done', colour, 0.9) + dots('pb-cur', colour, 0.45)
-  let g = ''
-  let lit = ''
-  let litRight = 0
-  let pillCentre = widthPx / 2
-  plan.steps.forEach((step, i) => {
-    const x = px(i * (seg + gap))
-    const right = px(i * (seg + gap) + seg)
-    const isCurrent = step === current
-    const [kind, paint] =
-      step.status === 'completed'
-        ? ['done', 'fill="url(#pb-done)"']
-        : isCurrent
-          ? ['current', 'fill="url(#pb-cur)"']
-          : ['next', `fill="${EMPTY}" fill-opacity=".55"`]
-    const shape = `x="${x}" y="${TRACK_Y}" width="${px(right - x)}" height="${TRACK_H}" rx="${RADIUS}"`
-    g += `<g><title>${esc(stepTip(step, isCurrent))}</title><rect class="seg ${kind}" ${shape} ${paint}/></g>`
-    if (kind !== 'next') {
-      lit += `<rect ${shape}/>`
-      litRight = right
-    }
-    if (isCurrent) pillCentre = (x + right) / 2
-  })
+  // The pill: centred on the fill's end, then pushed inside the track. Its label goes when there is no room for it.
+  const words = pillWords(plan)
+  const number = `${isAsking ? '? ' : ''}${words.number}`
+  const bareW = Math.ceil(textPx(number) + 2 * PILL_PAD)
+  const fullW = Math.ceil(bareW + LABEL_GAP + textPx(words.label))
+  const hasLabel = words.label !== '' && fullW <= widthPx * PILL_SHARE
+  const pillW = hasLabel ? fullW : bareW
+  const pillAt = (at: number): number => Math.max(0, Math.min(widthPx * at - pillW / 2, widthPx - pillW))
+  const pillX = pillAt(share)
+  const label = hasLabel ? `<tspan class="pill-label" dx="${LABEL_GAP}">${esc(words.label)}</tspan>` : ''
 
-  // The sweep: a soft light band crossing the finished and current segments, clipped to them.
-  // It moves in a group under the clip, so the clip itself stays put. Hover passes through to the segments.
-  if (isMoving && lit) {
-    defs +=
-      `<clipPath id="pb-lit">${lit}</clipPath>` +
-      '<linearGradient id="pb-shine"><stop offset="0" stop-color="#fff" stop-opacity="0"/>' +
-      '<stop offset=".5" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
-    g +=
-      `<style>.sweep{animation:pb-sweep ${SWEEP_S}s linear infinite}` +
-      `@keyframes pb-sweep{from{transform:translateX(${-SWEEP_W}px)}to{transform:translateX(${px(litRight)}px)}}` +
-      '@media (prefers-reduced-motion:reduce){.sweep{animation:none;opacity:0}}</style>' +
-      `<g clip-path="url(#pb-lit)" pointer-events="none"><rect class="sweep" x="0" y="${TRACK_Y}" width="${SWEEP_W}" height="${TRACK_H}" fill="url(#pb-shine)"/></g>`
+  // The track clips the fill to its rounded ends, and the fill's own clip is what uncovers the dots as it slides.
+  const defs =
+    `<clipPath id="pb-track"><rect width="${widthPx}" height="${BAR_H}" rx="${RADIUS}"/></clipPath>` +
+    `<clipPath id="pb-fill"><rect${slide} x="0" width="${end}" height="${BAR_H}"/></clipPath>`
+
+  const step = segPx(n, widthPx)
+  let marks = ''
+  for (let i = 1; i < n; i++) marks += `<circle class="mark" cx="${px(i * step)}" cy="${BAR_H / 2}" r="${MARK_R}" fill="${MUTED}"/>`
+
+  const g =
+    `<rect width="${widthPx}" height="${BAR_H}" rx="${RADIUS}" fill="${EMPTY}" fill-opacity=".4"/>` +
+    '<g clip-path="url(#pb-track)"><g clip-path="url(#pb-fill)">' +
+    `<rect class="fill" x="0" width="${end}" height="${BAR_H}" fill="${colour}" fill-opacity=".16"/>` +
+    `<g stroke="${colour}" stroke-width="${2 * DOT_R}" stroke-linecap="round">${dotPaths(end)}</g></g></g>` +
+    marks +
+    `<g${slide}><rect class="pill" x="${px(pillX)}" y="0" width="${pillW}" height="${BAR_H}" rx="${RADIUS}" fill="${colour}"/>` +
+    `<text class="pill-text" x="${px(pillX + pillW / 2)}" y="${px(BAR_H / 2 + PILL_FONT * 0.36)}" font-size="${PILL_FONT}" font-weight="600" fill="${INK}" text-anchor="middle">${esc(number)}${label}</text></g>` +
+    // The hover areas, over everything, so each step's tip shows on its share of the track.
+    plan.steps
+      .map((s, i) => `<rect class="seg" x="${px(i * step)}" y="0" width="${px(step)}" height="${BAR_H}" fill-opacity="0"><title>${esc(stepTip(s, s === current))}</title></rect>`)
+      .join('')
+
+  // Where things stand is in the drawing itself: the slide only says where they start, so without it the bar is simply right.
+  let css = ''
+  if (isMoving) {
+    css +=
+      '.dots{animation:pb-twinkle 1.1s ease-in-out infinite alternate}.t1{animation-duration:1.7s}.t2{animation-duration:2.3s}' +
+      '@keyframes pb-twinkle{to{opacity:.4}}'
   }
-
-  // The pill: its words clipped so it stays within PILL_SHARE of the track, centred on the
-  // current step (the track's centre when finished), then pushed inside the track.
-  const words = [...pillText(plan)]
-  const room = widthPx * PILL_SHARE - 2 * PILL_PAD
-  let shown = words.join('')
-  // Clipped a letter at a time, down to `…` alone on a narrow track.
-  while (words.length > 0 && textPx(shown) > room) {
-    words.pop()
-    shown = `${words.join('')}…`
+  if (slides) {
+    css +=
+      `.slide,.fill{animation:pb-fill ${SLIDE_S}s ease-out}g.slide{animation-name:pb-pill}` +
+      `@keyframes pb-fill{from{width:${px(widthPx * slideFrom)}px}}@keyframes pb-pill{from{transform:translateX(${px(pillAt(slideFrom) - pillX)}px)}}`
   }
-  const pillW = textPx(shown) + 2 * PILL_PAD
-  const pillX = Math.min(Math.max(0, pillCentre - pillW / 2), widthPx - pillW)
-  // The border is drawn half a pixel in, so its outer edge is the pill's box. Hover passes through to the segments.
-  g +=
-    '<g pointer-events="none">' +
-    `<rect class="pill" x="${px(pillX + 0.5)}" y="0.5" width="${px(pillW - 1)}" height="${BAR_H - 1}" rx="${(BAR_H - 1) / 2}" fill="${PILL_FILL}" stroke="${colour}" stroke-width="1"/>` +
-    `<text class="pill-text" x="${px(pillX + pillW / 2)}" y="${px(BAR_H / 2 + PILL_FONT * 0.36)}" font-size="${PILL_FONT}" font-weight="600" fill="${TEXT}" text-anchor="middle">${esc(shown)}</text></g>`
+  const style = css ? `<style>@media (prefers-reduced-motion:no-preference){${css}}</style>` : ''
 
   const alt = `${pillText(plan)}, ${doneOf(plan)} of ${n} steps done`
-  return { source: svgDoc(widthPx, BAR_H, `<defs>${defs}</defs>${g}`, true, embed), w: widthPx, h: BAR_H, alt }
+  return { source: svgDoc(widthPx, BAR_H, `${style}<defs>${defs}</defs>${g}`, true, embed), w: widthPx, h: BAR_H, alt }
 }
