@@ -9,9 +9,11 @@ const STATUSES = ['pending', 'in_progress', 'completed']
 const clean = (value: unknown): PlanStep[] | null => {
   if (!Array.isArray(value)) return null
   const steps: PlanStep[] = []
-  for (const item of value as { content?: unknown; status?: unknown }[]) {
+  for (const item of value as { content?: unknown; status?: unknown; session?: unknown }[]) {
     if (typeof item?.content !== 'string' || !STATUSES.includes(item.status as string)) return null
-    steps.push({ content: item.content, status: item.status as PlanStep['status'] })
+    const step: PlanStep = { content: item.content, status: item.status as PlanStep['status'] }
+    if (typeof item.session === 'string' && item.session.trim() !== '') step.session = item.session
+    steps.push(step)
   }
   return steps.length > 0 ? steps : null
 }
@@ -51,11 +53,25 @@ export const applyPlan = (prev: Plan | null, value: unknown, now: number): Plan 
   const finished = finishedCount(steps) - finishedCount(prev.steps)
   if (finished <= 0) return { ...prev, steps }
   // shortcut: a prompt the person sends while nothing runs ends the list, so that wait never
-  // counts; a wait while agents or background work run, or before a scheduled wake (cron,
-  // ScheduleWakeup), still does. Count only working time if that misleads.
+  // counts; a wait while agents, background work or a side session run, or before a scheduled
+  // wake (cron, ScheduleWakeup), still does. Count only working time if that misleads.
   const each = (now - prev.stepStartedAt) / finished
   return { steps, stepStartedAt: now, durations: [...prev.durations, ...Array<number>(finished).fill(each)] }
 }
+
+/** Whether the current step was handed to a side session, whose run the band cannot see. */
+export const waitsOnSession = (plan: Plan | null): boolean => {
+  const step = plan ? currentOf(plan) : undefined
+  return step?.status === 'in_progress' && step.session !== undefined
+}
+
+/**
+ * What wrap_up leaves: every step ticked, as the app does, unless the current step waits on a
+ * side session. Then the app keeps the list open for the turn that session's report wakes
+ * (seen 2026-12-09: wrap_up, then that turn's advance onto the last step), so the row does too.
+ */
+export const wrapUpPlan = (plan: Plan | null, now: number): Plan | null =>
+  plan && !waitsOnSession(plan) ? applyPlan(plan, { done: plan.steps.map((_, i) => i + 1) }, now) : plan
 
 export const doneOf = (plan: Plan): number => finishedCount(plan.steps)
 

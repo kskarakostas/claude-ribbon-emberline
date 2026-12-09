@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { addUsage, costOf, ordered } from './agents'
-import { applyPlan, currentOf, doneOf, etaMs } from './plan'
+import { applyPlan, currentOf, doneOf, etaMs, waitsOnSession, wrapUpPlan } from './plan'
 import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
@@ -736,14 +736,14 @@ const PERSON = ['composer', 'sdk', 'bridge', 'slack-ping']
  * A prompt the person sends while nothing runs starts a new request, so the last list
  * ends: a task left without wrap_up does not linger, and no step's time spans the wait.
  * A notification, trigger or peer message is not the person; a prompt typed over a
- * running turn carries its `turnId`; while a subagent or background work runs, the list
- * is still the one in hand.
+ * running turn carries its `turnId`; while a subagent or background work runs, or the
+ * current step waits on a side session, the list is still the one in hand.
  */
 const endIdleList = async ($: EngineInterface, e: { origin?: { kind: string }; turnId?: string }): Promise<void> => {
   if (!PERSON.includes(e.origin?.kind ?? '') || e.turnId !== undefined) return
   if ((await read($, agents)).some(a => a.status === 'running')) return
   if ((await read($, background)).length > 0) return
-  await update($, plan, () => null)
+  await update($, plan, p => (waitsOnSession(p) ? p : null))
 }
 
 /**
@@ -1038,8 +1038,7 @@ export const register: Register = (on, options) => {
       const now = await $.clock.now()
       for (const use of result.toolUses) {
         if (use.name === UPDATE_PLAN) await update($, plan, p => applyPlan(p, use.input as Record<string, unknown>, now))
-        // The app ticks every step when a turn wraps up.
-        if (use.name === WRAP_UP) await update($, plan, p => (p ? applyPlan(p, { done: p.steps.map((_, i) => i + 1) }, now) : p))
+        if (use.name === WRAP_UP) await update($, plan, p => wrapUpPlan(p, now))
       }
     }
     const usage = result.usage
@@ -1082,8 +1081,9 @@ export const register: Register = (on, options) => {
     }
     void refreshCr($, crState).catch(() => null)
     // The list outlives the turn, as the app's does: a turn woken by an agent sends only
-    // progress. wrap_up ticks it done, a new list replaces it, /clear drops it, and so
-    // does a prompt typed while nothing runs (endIdleList).
+    // progress. wrap_up ticks it done unless its current step waits on a side session,
+    // a new list replaces it, /clear drops it, and so does a prompt typed while nothing
+    // runs (endIdleList).
     await update($, tools, () => [])
     if (!hasStopList) await update($, background, () => [])
     await refreshMix($)

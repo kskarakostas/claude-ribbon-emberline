@@ -579,15 +579,87 @@ test('a plan update moves the row when the model asks, not when the tool runs', 
   await ui.unmount()
 })
 
-test('finishing the turn ticks every step, as the app does', async ($, on) => {
-  await start($, on)
-  await say($, { items: ITEMS, scope: 'first_task' })
+const wrapUp = async ($: Engine) => {
   uses = [{ name: 'mcp__ccd_turn__wrap_up', input: { recap: 'Done.' } }]
   await step($)
   uses = []
+}
+
+test('finishing the turn ticks every step, as the app does', async ($, on) => {
+  await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await wrapUp($)
 
   const ui = await band($, true)
   expect(await ui.find({ type: 'Text', text: /Read the code/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+// BrandGuard, 2026-12-09: a step handed to a side session, wrap_up while it runs, and the
+// turn its report wakes advances to the last step. The app showed that step; the row was gone.
+const HANDED_OFF = [
+  { content: 'Write the brief', status: 'completed' },
+  { content: 'Session fixes C1 to C4', status: 'in_progress', session: 'bg-code-fixes' },
+  { content: 'Verify the branch, merge', status: 'pending' },
+]
+
+test('a step handed to a session survives the wrap_up, and the woken turn moves on from it', async ($, on) => {
+  await start($, on)
+  await say($, { items: HANDED_OFF, scope: 'continuation' })
+  await wrapUp($)
+  await end($, 'answer')
+  await say($, { advance: true })
+
+  const ui = await band($, true)
+  expect(await ui.find({ type: 'Text', text: /Verify the branch, merge/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /2\/3/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a session on a step not yet started does not hold the list at wrap_up', async ($, on) => {
+  await start($, on)
+  await say($, { items: [ITEMS[0], { ...ITEMS[1], session: 'later' }], scope: 'first_task' })
+  await wrapUp($)
+
+  const ui = await band($, true)
+  expect(await ui.find({ type: 'Text', text: /Read the code|Ship it/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a handed-off last step survives the wrap_up too', async ($, on) => {
+  await start($, on)
+  await say($, { items: HANDED_OFF.slice(0, 2), scope: 'continuation' })
+  await wrapUp($)
+
+  const ui = await band($, true)
+  expect(await ui.find({ type: 'Text', text: /Session fixes C1 to C4/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /1\/2/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('once past the handed-off step, a prompt typed while nothing runs ends the list again', async ($, on) => {
+  await start($, on)
+  await say($, { items: HANDED_OFF, scope: 'continuation' })
+  await say($, { advance: true })
+  await end($, 'answer')
+  await submit($)
+  await say($, { advance: true })
+
+  const ui = await band($, true)
+  expect(await ui.find({ type: 'Text', text: /Verify the branch, merge|Session fixes/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a prompt typed while a step waits on a session keeps the list', async ($, on) => {
+  await start($, on)
+  await say($, { items: HANDED_OFF, scope: 'continuation' })
+  await wrapUp($)
+  await end($, 'answer')
+  await submit($)
+  await say($, { advance: true })
+
+  const ui = await band($, true)
+  expect(await ui.find({ type: 'Text', text: /Verify the branch, merge/ })).toBeDefined()
   await ui.unmount()
 })
 

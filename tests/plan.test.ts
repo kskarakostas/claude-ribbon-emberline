@@ -89,6 +89,15 @@ test('an advance past the last step leaves nothing running', async () => {
   expect(q?.steps.map(s => s.status)).toEqual(['completed'])
 })
 
+test('a step keeps the session it was handed to; an empty or non-text one is dropped', async () => {
+  const p = applyPlan(null, { items: [
+    { content: 'Fix', status: 'in_progress', session: 'bg-fix' },
+    { content: 'Check', status: 'pending', session: '' },
+    { content: 'Ship', status: 'pending', session: 7 },
+  ] }, 0)
+  expect(p?.steps.map(s => s.session)).toEqual(['bg-fix', undefined, undefined])
+})
+
 test('a progress call with no plan yet is ignored', async () => {
   expect(applyPlan(null, { advance: true }, 0)).toBeNull()
 })

@@ -23,8 +23,8 @@ export type CacheFacts = {
 export type Fold = { mode: 'warm' | 'cold'; open: boolean }
 
 
-/** One step of the app's task list. */
-export type PlanStep = { content: string; status: 'pending' | 'in_progress' | 'completed' }
+/** One step of the app's task list; `session` names the side session the step was handed to. */
+export type PlanStep = { content: string; status: 'pending' | 'in_progress' | 'completed'; session?: string }
 
 /** The task list, when its current step began, and how long finished steps took (ms). */
 export type Plan = { steps: PlanStep[]; stepStartedAt: number; durations: number[] }
