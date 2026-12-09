@@ -298,8 +298,8 @@ const COUNTDOWN_CELLS = 4
 const STEP_CELLS = 34
 /** The `  │  ` between the plan step and the upper row. */
 const SEP_CELLS = 5
-/** The slot for the percentage at the bar's right, at its widest. */
-const PCT_SLOT_CELLS = ' 100%'.length * DRAWN_TEXT
+/** The slot for the percentage at the bar's right: 7 characters for the 5 of ` 100%`, as digits and % run wider than DRAWN_TEXT's average. */
+const PCT_SLOT_CELLS = 7 * DRAWN_TEXT
 /** Between the title row's parts. */
 const TITLE_GAP = 2
 /** The card's width, which the context row shares with its triangle. */
@@ -1230,7 +1230,7 @@ export const register: Register = (on, options) => {
         const b = planBarSvg(shown, trackPx, isActive, { embed: isFrame, slideFrom: slideFrom(shown, now) })
         parts = [
           <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={isFrame} />,
-          <Box key="plan-pct"><Text color={MUTED}>{` ${Math.round(doneShare(shown) * 100)}%`}</Text></Box>,
+          <Box key="plan-pct" flexShrink={0}><Text color={MUTED}>{` ${Math.round(doneShare(shown) * 100)}%`}</Text></Box>,
         ]
         // A character counts as a whole cell, wider than it is drawn, so the row does not wrap.
         const titleCells = columns - 2 - TITLE_GAP - (busyBeside && busy ? busy.length + TITLE_GAP : 0) - (etaText ? etaText.length + TITLE_GAP : 0)

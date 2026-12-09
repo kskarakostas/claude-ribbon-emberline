@@ -1097,8 +1097,8 @@ test('too narrow for both, the upper row moves under the plan step instead of wr
 })
 
 // A drawn cell is 7.85 px and drawn text 0.82 cells a character (register.tsx, DRAWN_PX and DRAWN_TEXT);
-// the percentage's slot is ` 100%`, 5 characters, whatever it reads.
-const SLOT = 5 * 0.82
+// the percentage's slot is 7 characters, whatever it reads: ` 100%` is five, but digits and % run wide.
+const SLOT = 7 * 0.82
 test('the running label sits beside the title, or under it on a narrow band, and the bar spans the band less the percentage', async ($, on) => {
   let release = () => {}
   const hold = new Promise<void>(r => { release = r })
@@ -1711,12 +1711,12 @@ test('a list with more steps than the bar can split keeps the text row', async (
   const many = Array.from({ length: 100 }, (_, i) => ({ content: `Step ${i + 1}`, status: i === 0 ? 'in_progress' : 'pending' }))
   await say($, { items: many, scope: 'first_task' })
 
-  // 27 cells give the bar 164 px, past the 160 px minimum: 100 steps would be 1.6 px each, under 2 px.
-  const ui = await band($, true, 27)
+  // 29 cells give the bar 166 px, past the 160 px minimum: 100 steps would be 1.7 px each, under 2 px.
+  const ui = await band($, true, 29)
   expect(await ui.find({ type: 'Text', text: /^Step 1/ })).toBeDefined()
   expect(await planBar(ui)).toBeUndefined()
   await ui.unmount()
-  // 120 cells give 894 px: 8.9 px a step, so the bar draws.
+  // 120 cells give 881 px: 8.8 px a step, so the bar draws.
   const wide = await band($, true, 120)
   expect(await planBar(wide)).toBeDefined()
   await wide.unmount()
