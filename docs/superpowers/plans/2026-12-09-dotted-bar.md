@@ -92,7 +92,7 @@ What the source holds, so tests can find it:
 - `<rect class="seg" ...>` with its `<title>`, one per step, transparent, equal shares of the track.
 - `class="slide"` on what the slide moves, only when `slideFrom` is given and differs from `doneShare`.
 
-- [ ] **Step 1: Rewrite the tests** in `tests/plan-art.test.ts`. Remove the tests of segments, patterns, the sweep, and the pill's 45% clip and one-character minimum. Keep those on escaping, forbidden characters, tips, the reopened step, equal inputs and the `alt`, with their calls updated; the two on escaping now look in the tips and in a step's `label`. Add:
+- [x] **Step 1: Rewrite the tests** in `tests/plan-art.test.ts`. Remove the tests of segments, patterns, the sweep, and the pill's 45% clip and one-character minimum. Keep those on escaping, forbidden characters, tips, the reopened step, equal inputs and the `alt`, with their calls updated; the two on escaping now look in the tips and in a step's `label`. Add:
   - `the fill is the share done`: on six steps at width 600, the fill's width is 0 after no advance, 200 after two, 600 when finished.
   - `one step: the left edge, then all of it`: a one-step list has fill 0 and pill `x` at most 1; finished, fill 400 at width 400.
   - `the pill rides the end of the fill, inside the track`: after three of six at width 600, the pill's centre is within 1 px of 300. After none and after five with label `Final checks`, `x >= 0` and `x + width <= 600`.
@@ -106,13 +106,13 @@ What the source holds, so tests can find it:
   - `a list stored by 1.9.5 draws`: a `Plan` literal with no `label` or `slid` has no `NaN` or `undefined` in its source.
   - `the widest band stays inside the drawing's limit`: twelve steps, eleven done, width 2400, moving, sliding, `embed: true`: `source.length < 131_072`.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.** The dots: for each grid point left of the fill's end, draw it when `hash(x, y) < 0.22 + 0.78 * (x / end) ** 1.3`, with `hash` a fixed arithmetic hash to 0..1 (no `Math.random`). The label is dropped when the pill with it would pass `PILL_SHARE` of the track. The slide and the twinkle are CSS, both off under `prefers-reduced-motion`.
+- [x] **Step 3: Implement.** The dots: for each grid point left of the fill's end, draw it when `hash(x, y) < 0.22 + 0.78 * (x / end) ** 1.3`, with `hash` a fixed arithmetic hash to 0..1 (no `Math.random`). The label is dropped when the pill with it would pass `PILL_SHARE` of the track. The slide and the twinkle are CSS, both off under `prefers-reduced-motion`.
 
-- [ ] **Step 4: Run the tests.** All pass. The band tests in `tests/regressions.test.ts` still find the bar through `class="seg"`.
+- [x] **Step 4: Run the tests.** All pass. The band tests in `tests/regressions.test.ts` still find the bar through `class="seg"`.
 
-- [ ] **Step 5: Commit** `hooks/plan-art.ts hooks/register.tsx tests/plan-art.test.ts`: "Plan bar: one dotted fill with a solid pill at its end".
+- [x] **Step 5: Commit** `hooks/plan-art.ts hooks/register.tsx tests/plan-art.test.ts`: "Plan bar: one dotted fill with a solid pill at its end".
 
 ---
 
