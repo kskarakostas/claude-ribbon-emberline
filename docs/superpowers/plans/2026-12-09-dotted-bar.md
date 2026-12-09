@@ -49,7 +49,7 @@
   - `doneShare(plan: Plan): number`: steps done over all steps, 0 to 1.
   - `slideFrom(plan: Plan, now: number): number | undefined`: `slid.from` while `now - slid.at < SLIDE_SHOW_MS`, else undefined.
 
-- [ ] **Step 1: Write the failing tests** in `tests/plan.test.ts` (`ITEMS` has three steps):
+- [x] **Step 1: Write the failing tests** in `tests/plan.test.ts` (`ITEMS` has three steps):
   - `a continuation keeps a label by exact title`: give step 1 of a list `label: 'Read code'`, re-send as `continuation` with step 1's title unchanged and step 2 renamed. Step 1's label is `'Read code'`, step 2's is undefined. The same re-send as `new_task` leaves every label undefined.
   - `a step finishing records the move`: items at 0, `advance` at 1_000, so `slid` is `{ from: 0, at: 1_000 }`. A second `advance` at 2_000 makes `from` `1 / 3` and `at` `2_000`.
   - `a change that moves nothing keeps the last move`: after the first advance, `{ start: 3 }` at 1_500 leaves `slid` as `{ from: 0, at: 1_000 }`.
@@ -57,13 +57,13 @@
   - `a new list has no move`: `applyPlan(null, { items: ITEMS }, 0)?.slid` is undefined, and so is it after a `new_task` re-send over a list that moved.
   - `the slide counts for a second`: with `slid: { from: 0, at: 1_000 }`, `slideFrom` is 0 at 1_999 and undefined at 2_000.
 
-- [ ] **Step 2: Run them to see them fail.** `claude plugin test .`: the new tests fail, all else passes.
+- [x] **Step 2: Run them to see them fail.** `claude plugin test .`: the new tests fail, all else passes.
 
-- [ ] **Step 3: Implement** in `hooks/plan.ts`. Set `slid` wherever `applyPlan` returns a list that continues `prev`, by comparing `doneShare` before and after. `wrapUpPlan` goes through `applyPlan`, so it needs nothing.
+- [x] **Step 3: Implement** in `hooks/plan.ts`. Set `slid` wherever `applyPlan` returns a list that continues `prev`, by comparing `doneShare` before and after. `wrapUpPlan` goes through `applyPlan`, so it needs nothing.
 
-- [ ] **Step 4: Run the tests.** All pass.
+- [x] **Step 4: Run the tests.** All pass.
 
-- [ ] **Step 5: Commit** `types/index.d.ts hooks/plan.ts tests/plan.test.ts`: "Task list: keep each step's label and the bar's last move".
+- [x] **Step 5: Commit** `types/index.d.ts hooks/plan.ts tests/plan.test.ts`: "Task list: keep each step's label and the bar's last move".
 
 ---
 
