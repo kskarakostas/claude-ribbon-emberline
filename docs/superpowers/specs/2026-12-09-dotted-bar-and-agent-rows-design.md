@@ -1,6 +1,6 @@
 # Dotted bar, short step labels and subagent rows
 
-Author: K. S. Karakostas. Status: draft, awaiting approval. Branch: `dotted-bar` (off `main`, commit f856bb5). Builds on `2026-12-09-plan-bar-design.md`, which still holds wherever this document is silent.
+Author: K. S. Karakostas. Status: approved by K. S. Karakostas, 2026-12-09. Branch: `dotted-bar` (off `main`, commit f856bb5). Builds on `2026-12-09-plan-bar-design.md`, which still holds wherever this document is silent.
 
 ## Intent
 
