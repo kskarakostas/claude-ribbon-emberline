@@ -75,7 +75,7 @@ The approved mockup is `progress-bar-v3.html`, card B (kept in the session scrat
 ### Layout (one row, drawn surfaces)
 
 - Row: `[track SVG][ ~4m left][  │  busy label]`. The busy label (`runningLabel`, `running.ts`) keeps today's rule: beside the bar when it fits, else on its own row under it.
-- Track width in px = the band's px less padding, a fixed slot sized for the estimate's widest form (` ~23h 59m left`, whether or not an estimate shows), and the busy label when beside. If the track would be under 160 px, draw today's text row instead.
+- Track width in px = the band's px less padding, a fixed slot sized for the estimate's widest form (` ~23h 59m left`, whether or not an estimate shows), and, while something runs and the bar still fits beside it, a fixed label slot (the label's cap of a third of the band in characters, plus the separator) whether or not a label shows; the label draws inside that slot. So the track width never changes on the 30 s redraw. If the track would be under 160 px, draw today's text row instead.
 - Track: height 14 px; one segment per step, equal widths, 3 px gaps, radius 4.
   - Finished segment: dotted fill (1.1 px dots on a 4 px grid) in `ACCENT` over a dark tint.
   - Current segment: the same dots at reduced opacity, no fake percentage.
