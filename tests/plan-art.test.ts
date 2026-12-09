@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { ACCENT, USAGE_SCALE } from '../hooks/cache-art'
 import { applyPlan } from '../hooks/plan'
-import { MIN_SEG_PX, PILL_CHAR_PX, PILL_SHARE, pillText, planBarSvg, segPx } from '../hooks/plan-art'
+import { MIN_SEG_PX, PILL_PAD, PILL_SHARE, pillText, planBarSvg, segPx, textPx } from '../hooks/plan-art'
 import type { Plan } from '../types'
 
 const MIN = 60_000
@@ -59,8 +59,27 @@ test('the finish pill', async () => {
 
 test('the pill clips to 45% of the track', async () => {
   const words = pillWords(planBarSvg(planOf(['x'.repeat(200)]), 400, false).source)
-  expect([...words].length).toBeLessThanOrEqual(Math.floor((400 * PILL_SHARE) / PILL_CHAR_PX))
+  const room = 400 * PILL_SHARE - 2 * PILL_PAD
+  expect(textPx(words)).toBeLessThanOrEqual(room)
+  // One more letter would not have fitted.
+  expect(textPx(`x${words}`)).toBeGreaterThan(room)
   expect(words.endsWith('…')).toBe(true)
+})
+
+// Real widths at 11.5 px semibold Ubuntu Sans, what the desktop draws: the first read off a screenshot too (2026-12-09).
+test('the pill is as wide as its words, lower case or capitals', async () => {
+  const seven = ['One', 'Two', 'Three', 'Four', 'Five', 'Phase C: fix plan in waves', 'Seven']
+  for (const [plan, real] of [[planOf(seven, 5), 161], [planOf(['CHECK ALL MODEL NAMES', 'Two']), 171]] as const) {
+    const w = num(pill(planBarSvg(plan, 640, false).source), 'width')
+    expect(w).toBeGreaterThanOrEqual(real + 2 * PILL_PAD - 4)
+    expect(w).toBeLessThanOrEqual(real + 2 * PILL_PAD + 10)
+  }
+})
+
+test('a title that fits is not clipped', async () => {
+  // 161 px of words fit the 173 px a 420 px track gives them; at 6.2 px a letter they did not.
+  const seven = ['One', 'Two', 'Three', 'Four', 'Five', 'Phase C: fix plan in waves', 'Seven']
+  expect(pillWords(planBarSvg(planOf(seven, 5), 420, false).source)).toBe('6/7 · Phase C: fix plan in waves')
 })
 
 test('text is escaped', async () => {

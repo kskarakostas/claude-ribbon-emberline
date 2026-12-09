@@ -16,8 +16,6 @@ export const MIN_BAR_PX = 160
 export const MIN_SEG_PX = 2
 /** The pill takes at most this share of the track. */
 export const PILL_SHARE = 0.45
-// shortcut: estimated for 11.5 px Outfit, measure on the desktop if the pill clips early or overflows.
-export const PILL_CHAR_PX = 6.2
 
 const TRACK_Y = 2
 const TRACK_H = 14
@@ -28,7 +26,7 @@ const ROOMY_SEG = 6
 const TIGHT_GAP = 1
 const DOT_GRID = 4
 const DOT_R = 1.1
-const PILL_PAD = 8
+export const PILL_PAD = 8
 const PILL_FONT = 11.5
 const PILL_FILL = '#1e1e1e'
 const SWEEP_W = 48
@@ -65,6 +63,28 @@ export const pillText = (plan: Plan): string => {
 export const stepTip = (step: PlanStep, isCurrent: boolean): string => {
   if (step.status === 'completed') return `${step.content}, ${step.spentMs !== undefined ? fmtSpan(step.spentMs) : 'done'}`
   return `${step.content}, ${isCurrent ? 'running' : 'next'}`
+}
+
+/** How wide the pill's words are drawn, in px. The mod cannot measure text, so each letter counts by its kind, in em. */
+// shortcut: set on semibold Ubuntu Sans, what the desktop draws: over 7024 real step titles (2026-12-09) it ran
+// 4 px under to 15 px over. Measure again if the app's font changes and words crowd the pill's ends.
+export const textPx = (text: string): number => {
+  let em = 0
+  for (const c of text) {
+    em += " iIjl.,:;'|!·`".includes(c)
+      ? 0.27
+      : 'frt()[]{}/-"\\'.includes(c)
+        ? 0.39
+        : 'mwMW@%…'.includes(c)
+          ? 0.88
+          : c >= 'A' && c <= 'Z'
+            ? 0.66
+            : // From U+1100 up, the East Asian letters and emoji: full width.
+              c >= '\u1100'
+              ? 1.1
+              : 0.56
+  }
+  return em * PILL_FONT
 }
 
 /** The dot fill: a dark tint of the colour under dots of it, the dots fainter for the current step. */
@@ -123,10 +143,14 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean, embed
   // The pill: its words clipped so it stays within PILL_SHARE of the track, centred on the
   // current step (the track's centre when finished), then pushed inside the track.
   const words = [...pillText(plan)]
-  // At least one character, so a narrow track still clips to `…` rather than slicing from the end.
-  const room = Math.max(1, Math.floor((widthPx * PILL_SHARE - 2 * PILL_PAD) / PILL_CHAR_PX))
-  const shown = words.length > room ? `${words.slice(0, room - 1).join('')}…` : words.join('')
-  const pillW = [...shown].length * PILL_CHAR_PX + 2 * PILL_PAD
+  const room = widthPx * PILL_SHARE - 2 * PILL_PAD
+  let shown = words.join('')
+  // Clipped a letter at a time, down to `…` alone on a narrow track.
+  while (words.length > 0 && textPx(shown) > room) {
+    words.pop()
+    shown = `${words.join('')}…`
+  }
+  const pillW = textPx(shown) + 2 * PILL_PAD
   const pillX = Math.min(Math.max(0, pillCentre - pillW / 2), widthPx - pillW)
   // The border is drawn half a pixel in, so its outer edge is the pill's box. Hover passes through to the segments.
   g +=
