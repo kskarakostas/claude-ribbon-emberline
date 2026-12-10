@@ -56,6 +56,8 @@ export type AgentRun = {
   tool?: string
   /** It waits for an approval. */
   isWaiting?: boolean
+  /** A workflow script started it: the engine's own list never holds it. */
+  isWorkflow?: true
   tokens: number
   costUsd: number | null
 }

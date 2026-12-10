@@ -315,6 +315,26 @@ test('reconcile clears the wait of one it ends, and a list stored by an older ve
   expect(b!.status).toBe('running')
 })
 
+test("reconcile leaves a workflow's run that the list lacks alone for an hour", async () => {
+  const HOUR = 3_600_000
+  const at = (now: number, live: { id: string; status: string }[] = []) => {
+    const [a] = reconcile([run('a', { startedAt: 0, runAt: 1_000, isWorkflow: true })], live, now)
+    return [a!.status, a!.endedAt]
+  }
+  expect(at(32_000)).toEqual(['running', undefined])
+  expect(at(HOUR + 999)).toEqual(['running', undefined])
+  expect(at(HOUR + 1_000)).toEqual(['done', HOUR + 1_000])
+  // Listed after all, it goes by the list.
+  expect(at(32_000, [{ id: 'a', status: 'failed' }])).toEqual(['failed', 32_000])
+  expect(at(2 * HOUR, [{ id: 'a', status: 'running' }])).toEqual(['running', undefined])
+})
+
+test("a workflow's run is known by its spawn, and stays one when resumed", async () => {
+  const list = startRun([], { id: 'w', description: 'd', model: MODEL, isWorkflow: true }, 7)
+  expect(list[0]!.isWorkflow).toBe(true)
+  expect(startRun(list, { id: 'w', description: 'd', model: MODEL }, 9)[0]!.isWorkflow).toBe(true)
+})
+
 test('an interrupted subagent shows as stopped', async ($, on) => {
   await start($, on)
   await spawn($)

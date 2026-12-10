@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, TurnCompleteReason } from 'claude-code'
 
 import { addUsage, costOf, endRun, ordered, reconcile, rowsOf, runAtOf, startRun } from './agents'
 import { agentRowsSvg } from './agents-art'
@@ -422,19 +422,26 @@ const switchOff = async ($: EngineInterface): Promise<void> => {
   await update($, autoOff, () => true)
 }
 
-/** How long a settings read may take before the load-time values stand in: a hung read must not hold up a ping. PROPOSED. */
-const CONFIG_WAIT_MS = 2_000
+/** How long an engine call may take before we go on without its answer: a hung one must not hold up a ping. PROPOSED. */
+const CALL_WAIT_MS = 2_000
+
+/** What an engine call answers, or null when it fails or is late. */
+const inTime = async <T,>($: EngineInterface, call: Promise<T>): Promise<T | null> => {
+  let timer: { cancel(): void } | undefined
+  const late = new Promise<null>(resolve => {
+    timer = $.clock.after(CALL_WAIT_MS, () => resolve(null))
+  })
+  const answer = await Promise.race([call.catch(() => null), late])
+  timer?.cancel()
+  return answer
+}
+
 /** The settings as the session loaded them. */
 type Loaded = { readonly warnMinutes?: unknown; readonly autoKeepWarm?: unknown }
 
 /** This plugin's settings as the /config menu holds them now, in one read, else as the session loaded them. */
 const settingsOf = async ($: EngineInterface, loaded: Loaded): Promise<{ warn: unknown; auto: unknown }> => {
-  let timer: { cancel(): void } | undefined
-  const late = new Promise<null>(resolve => {
-    timer = $.clock.after(CONFIG_WAIT_MS, () => resolve(null))
-  })
-  const rows = await Promise.race([$.config.list().catch(() => null), late])
-  timer?.cancel()
+  const rows = await inTime($, $.config.list())
   const valueOf = (field: string, fallback: unknown) => {
     const row = Array.isArray(rows) ? rows.find(r => r.key === `emberline.${field}`) : undefined
     return row ? row.value : fallback
@@ -766,42 +773,35 @@ const noteFlight = ($: EngineInterface, flights: Flights, agentId: string | unde
   }
 }
 
-/** How long the engine's list of subagents may take when one's turn ends: past it, the subagent ended. PROPOSED. */
-const AGENTS_WAIT_MS = 2_000
-
 /** Whether the engine holds a subagent as waiting on work of its own. False when its list fails or is late. */
 const waitsOnWork = async ($: EngineInterface, id: string): Promise<boolean> => {
-  let timer: { cancel(): void } | undefined
-  const late = new Promise<null>(resolve => {
-    timer = $.clock.after(AGENTS_WAIT_MS, () => resolve(null))
-  })
-  const live = await Promise.race([$.agent.list().catch(() => null), late])
-  timer?.cancel()
+  const live = await inTime($, $.agent.list())
   return Array.isArray(live) && live.some(a => a.id === id && a.status === 'waiting')
 }
 
 /**
- * A subagent answered: it is done, unless it waits on work of its own, and then only its approval
- * is over. One that began again while the engine's list was out is left alone.
+ * A subagent's turn ended at `at`, and so did it, unless it may wait on work of its own and does: then
+ * only its approval is over. One that began again since is left alone.
  */
-const settleAgent = async ($: EngineInterface, id: string, at: number): Promise<void> => {
-  const isHeld = await waitsOnWork($, id)
+const settleAgent = async ($: EngineInterface, id: string, reason: TurnCompleteReason, at: number, mayWait: boolean): Promise<void> => {
+  const isHeld = mayWait && (await waitsOnWork($, id))
   await update($, agents, list => {
     if (list.some(a => a.id === id && runAtOf(a) > at)) return list
-    return isHeld ? list.map(a => (a.id === id ? { ...a, isWaiting: false } : a)) : endRun(list, id, 'answer', at)
+    return isHeld ? list.map(a => (a.id === id ? { ...a, isWaiting: false } : a)) : endRun(list, id, reason, at)
   })
 }
 
 /**
  * Ends the subagents that the engine no longer runs, so that one which never reports its end goes.
- * Never throws: a list that fails ends nothing.
+ * Never throws: a list that fails or is late ends nothing.
  */
 const endLost = async ($: EngineInterface): Promise<void> => {
   try {
     const held = await read($, agents)
     if (!held.some(a => a.status === 'running')) return
     const now = await $.clock.now() // before the list, so a run that begins while it is out counts as young
-    const live = await $.agent.list()
+    const live = await inTime($, $.agent.list())
+    if (!Array.isArray(live)) return
     const put = reconcile(held, live, now)
     if (put.every((a, i) => a === held[i])) return
     await update($, agents, list => reconcile(list, live, now))
@@ -1065,7 +1065,7 @@ export const register: Register = (on, options) => {
     try {
       const at = await $.clock.now()
       const id = started.agentId ?? e.tool_use_id
-      await update($, agents, list => startRun(list, { id, description: e.description, model: started.model }, at))
+      await update($, agents, list => startRun(list, { id, description: e.description, model: started.model, isWorkflow: e.workflow !== undefined }, at))
     } catch {
       // The panel misses one row; the spawn stands.
     }
@@ -1195,14 +1195,17 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     if (!e.agentId) inTurn = false
     else flights.clear(e.agentId)
+    // Before next, so that a run which begins while a slow hook holds this end counts as a later one.
+    const at = e.agentId ? await $.clock.now() : 0
     const r = await next(e)
     if (e.agentId) {
-      const at = await $.clock.now()
       const id = e.agentId
-      // Only one that answered may still wait on its own work. Not awaited: the engine's list must not hold
-      // up the turn's end.
-      if (e.reason === 'answer' && (await isCounted($, id))) void settleAgent($, id, at).catch(() => null)
-      else await update($, agents, list => endRun(list, id, e.reason, at))
+      // Only one that answered may still wait on its own work. Then it is not awaited: the engine's list must
+      // not hold up the turn's end.
+      const mayWait = e.reason === 'answer' && (await isCounted($, id))
+      const settled = settleAgent($, id, e.reason, at, mayWait)
+      if (mayWait) void settled.catch(() => null)
+      else await settled
       return r
     }
     void refreshCr($, crState).catch(() => null)

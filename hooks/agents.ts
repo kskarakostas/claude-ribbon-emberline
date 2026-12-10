@@ -65,13 +65,23 @@ const resumed = (a: AgentRun, model: string, now: number): AgentRun => {
 /** A new or resumed subagent, running from `now`. */
 export const startRun = (
   list: readonly AgentRun[],
-  run: { id: string; description: string; model: string },
+  run: { id: string; description: string; model: string; isWorkflow?: boolean },
   now: number,
 ): AgentRun[] => {
   const old = list.find(a => a.id === run.id)
   const next: AgentRun = old
     ? resumed(old, run.model, now)
-    : { id: run.id, description: run.description, model: run.model, status: 'running', startedAt: now, runAt: now, tokens: 0, costUsd: 0 }
+    : {
+        id: run.id,
+        description: run.description,
+        model: run.model,
+        status: 'running',
+        startedAt: now,
+        runAt: now,
+        ...(run.isWorkflow ? { isWorkflow: true } : {}),
+        tokens: 0,
+        costUsd: 0,
+      }
   return [...list.filter(a => a.id !== run.id), next].slice(-100)
 }
 
@@ -88,8 +98,13 @@ export const endRun = (
 const LIVE = new Set(['pending', 'running', 'waiting'])
 /** A run younger than this is left as it is. */
 const SETTLE_MS = 30_000
+/**
+ * A workflow's run, which the list never holds, is left as it is this long: a stalled one's retry is not
+ * announced, so something must let its row go. PROPOSED.
+ */
+const WORKFLOW_SETTLE_MS = 60 * 60_000
 
-/** Ends each running subagent that the engine's own list no longer holds as live. */
+/** Ends each running subagent that the engine's own list no longer holds as live; an unlisted one of a workflow's, only after an hour. */
 export const reconcile = (
   list: readonly AgentRun[],
   live: readonly { id: string; status: string }[],
@@ -97,8 +112,9 @@ export const reconcile = (
 ): AgentRun[] => {
   const statusOf = new Map(live.map(l => [l.id, l.status]))
   return list.map(a => {
-    if (a.status !== 'running' || now - runAtOf(a) < SETTLE_MS) return a
     const s = statusOf.get(a.id)
+    const settleMs = a.isWorkflow && s === undefined ? WORKFLOW_SETTLE_MS : SETTLE_MS
+    if (a.status !== 'running' || now - runAtOf(a) < settleMs) return a
     if (s !== undefined && LIVE.has(s)) return a
     return ended(a, s === 'failed' ? 'failed' : s === 'killed' ? 'stopped' : 'done', now)
   })

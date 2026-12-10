@@ -26,7 +26,7 @@ const TWO = [
 const props = (isWorking: boolean, bodyColumns = 120) =>
   ({ hasSurvey: false, isCollapsed: false, isWorking, maxRows: 8, bodyColumns, scroll: { offset: 0, bodyRows: 8 }, view: {} }) as const
 
-type Options = { tokens?: number; usage?: typeof HIT | null; rateLimits?: SessionRateLimit[]; cost?: number; categories?: object[]; hold?: Promise<void>; toolResult?: (e: { tool: string }) => object; agentId?: () => string }
+type Options = { tokens?: number; usage?: typeof HIT | null; rateLimits?: SessionRateLimit[]; cost?: number; categories?: object[]; hold?: Promise<void>; toolResult?: (e: { tool: string }) => object; agentId?: () => string; turnEnd?: Promise<void> }
 
 let uses: object[] = []
 const start = async ($: Engine, on: On, o: Options = {}) => {
@@ -80,7 +80,10 @@ const start = async ($: Engine, on: On, o: Options = {}) => {
   on('classic.SessionStart', () => ({}) as never)
   on('prompt.submit', (_, e) => ({ text: e.text }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
-  on('turn.complete', () => ({ text: '' }) as never)
+  on('turn.complete', async () => {
+    await o.turnEnd
+    return { text: '' } as never
+  })
   on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: o.agentId?.() ?? 'a1' }) as never)
   on('turn.step', async function* () {
     return {
@@ -2123,6 +2126,87 @@ test('a subagent resumed while its list is out runs on', async ($, on) => {
   await spawnOne($)
   await clock.advance(5_000)
   expect(await actOf($)).toBe('Act 1·0')
+})
+
+for (const reason of ['answer', 'aborted']) {
+  test(`a subagent resumed while a slow hook holds its turn's end (${reason}) runs on`, async ($, on) => {
+    let release = () => {}
+    const turnEnd = new Promise<void>(r => { release = r })
+    listing(on, () => [])
+    const { clock } = await start($, on, { turnEnd })
+    await spawnOne($)
+    const ending = end($, reason, 'a1')
+    await clock.advance(1_000)
+    await spawnOne($)
+    await clock.advance(1_000)
+    release()
+    await ending
+    await clock.settle()
+    expect(await actOf($)).toBe('Act 1·0')
+  })
+}
+
+test("a workflow's subagent, which the list never holds, shows until its turn ends", async ($, on) => {
+  listing(on, () => [])
+  const { clock } = await start($, on)
+  await reply($)
+  await ($.agent.spawn as (e: unknown) => Promise<unknown>)({ prompt: 'x', description: 'Review', subagentType: 'general-purpose', workflow: { runId: 'wf_1', agentIndex: 0 } })
+  await clock.advance(60_000)
+  expect(await actOf($)).toBe('Act 1·0')
+  expect(await rowsSeen($)).toBe(true)
+
+  await end($, 'answer', 'a1')
+  await clock.settle()
+  expect(await actOf($)).toBe('Act 0·0')
+  expect(await rowsSeen($)).toBe(false)
+})
+
+test('a list that comes late ends nothing', async ($, on) => {
+  let answer = (_: object[]) => {}
+  let isFirst = true
+  listing(on, () => {
+    if (!isFirst) return [listed('a1', 'running')]
+    isFirst = false
+    return new Promise(r => { answer = r })
+  })
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  await clock.advance(35_000) // a tick at 30 s, and 5 s of waiting for it
+  expect(isFirst).toBe(false)
+  answer([])
+  await clock.settle()
+  expect(await actOf($)).toBe('Act 1·0')
+})
+
+test('the rows come under a list that has finished too', async ($, on) => {
+  await start($, on)
+  await reply($)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await wrapUp($)
+  await spawnOne($)
+
+  const ui = await band($)
+  expect((await ui.find({ key: 'plan-title' }))?.text).toBe('All 2 steps done')
+  const keys = (await ui.findAll({})).map(x => x.key)
+  const places = ['plan-title-row', 'agent-rows', 'row'].map(key => keys.indexOf(key))
+  expect(places[0]).toBeGreaterThan(-1)
+  expect(places).toEqual([...places].sort((a, b) => a - b))
+  await ui.unmount()
+})
+
+test('the rows stay over the ribbon with the card open', async ($, on) => {
+  await start($, on)
+  await reply($)
+  await spawnOne($)
+
+  const ui = await band($)
+  await ui.press({ key: 'cache-fold' })
+  const keys = (await ui.findAll({})).map(x => x.key)
+  const places = ['agent-rows', 'row', 'card'].map(key => keys.indexOf(key))
+  expect(places[0]).toBeGreaterThan(-1)
+  expect(places).toEqual([...places].sort((a, b) => a - b))
+  await ui.unmount()
 })
 
 test('one that never reports its end goes on a tick', async ($, on) => {
