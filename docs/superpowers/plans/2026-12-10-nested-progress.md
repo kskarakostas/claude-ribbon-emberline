@@ -174,13 +174,13 @@ How it behaves:
 **Files:**
 - Modify: `README.md`, `.claude-plugin/plugin.json` (`1.13.0`)
 
-- [ ] **Step 1: README.** The `Nested sessions.` bullet: the fill, the step, the tool, up to 20 seconds late, and that a nested session keeps its step count, step label and last tool in Emberline's local store, on this machine, for at most a day after it last changed and until a session next starts. Every sentence is checked against the code.
+- [x] **Step 1: README.** The `Nested sessions.` bullet: the fill, the step, the tool, up to 20 seconds late, and that a nested session keeps its step count, step label and last tool in Emberline's local store, on this machine, for at most a day after it last changed and until a session next starts. Every sentence is checked against the code.
 
-- [ ] **Step 2: Set the version** to `1.13.0`.
+- [x] **Step 2: Set the version** to `1.13.0`.
 
-- [ ] **Step 3: Run the tests and validate** as in Task 4, Step 4.
+- [x] **Step 3: Run the tests and validate** as in Task 4, Step 4.
 
-- [ ] **Step 4: Commit** "1.13.0: progress on nested sessions".
+- [x] **Step 4: Commit** "1.13.0: progress on nested sessions".
 
 - [ ] **Step 5: Live check, by Kostas** after he merges and runs `/reload-plugins` in the parent and in each nested session:
   1. A nested session with a list: its row names the step and the tool, and fills as steps finish.
