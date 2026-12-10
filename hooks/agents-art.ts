@@ -57,7 +57,7 @@ const ENDED_WORD = { failed: 'Failed', stopped: 'Stopped', done: 'Done' } as con
 
 /**
  * What stands where the tool does: the tool it uses, `Starting` before the first, or how it ended. A run that ended is read
- * by that, even if it still waits. Of a nested session only whether it works or waits is known.
+ * by that, even if it still waits. Of a nested session, whether it works or waits; `wordsOf` adds its step.
  */
 export const stateWord = (run: AgentRun): string => {
   if (run.status !== 'running') return ENDED_WORD[run.status]
