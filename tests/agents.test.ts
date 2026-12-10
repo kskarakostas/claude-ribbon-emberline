@@ -4,6 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 import { costOf, endRun, reconcile, rowsOf, startRun } from '../hooks/agents'
 import { MUTED } from '../hooks/cache-art'
+import { newFlights } from '../hooks/flights'
 import type { AgentRun } from '../types'
 
 const MODEL = 'claude-sonnet-5-5'
@@ -26,7 +27,7 @@ const PANE = {
 
 const start = async ($: Engine, on: On) => {
   mock.store(on)
-  mock.clock(on, { now: 1_000_000 })
+  const clock = mock.clock(on, { now: 1_000_000 })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'agents-panel' } }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
@@ -44,6 +45,7 @@ const start = async ($: Engine, on: On) => {
     } as never
   })
   await $.session.start({ surface: 'desktop', isInteractive: true, cwd: '/work' })
+  return clock
 }
 const spawn = ($: Engine) =>
   $.agent.spawn({ tool_use_id: 't1', prompt: 'p', description: 'Verify the numbers', subagentType: 'general-purpose' } as never)
@@ -323,4 +325,302 @@ test('an interrupted subagent shows as stopped', async ($, on) => {
   expect(mark).toBeDefined()
   expect(mark?.props.color).toBe(MUTED)
   await ui.unmount()
+})
+
+test('an approval belongs to its own call', async () => {
+  const f = newFlights()
+  f.start('1', 'A', 'Bash')
+  f.start('2', 'A', 'Read')
+  expect(f.isAsking('A')).toBe(false)
+  f.ask('A', 'Bash')
+  expect(f.isAsking('A')).toBe(true)
+  expect(f.isAsking('B')).toBe(false)
+  f.end('2')
+  expect(f.isAsking('A')).toBe(true)
+  f.settle('1')
+  expect(f.isAsking('A')).toBe(false)
+})
+
+test('two open prompts need two answers', async () => {
+  const f = newFlights()
+  f.start('1', 'A', 'Bash')
+  f.start('2', 'A', 'Bash')
+  f.ask('A', 'Bash')
+  f.ask('A', 'Bash')
+  f.settle('1')
+  expect(f.isAsking('A')).toBe(true)
+  f.settle('2')
+  expect(f.isAsking('A')).toBe(false)
+})
+
+test('a refusal ends it', async () => {
+  const f = newFlights()
+  f.start('1', 'A', 'Bash')
+  f.ask('A', 'Bash')
+  f.end('1')
+  expect(f.isAsking('A')).toBe(false)
+})
+
+test('a call already allowed is not the one asked about', async () => {
+  const f = newFlights()
+  f.start('1', 'A', 'Bash')
+  f.settle('1') // allowed with no question, and still running
+  f.ask('A', 'Bash')
+  expect(f.isAsking('A')).toBe(false)
+  f.start('2', 'A', 'Bash')
+  f.ask('A', 'Bash')
+  expect(f.isAsking('A')).toBe(true)
+  f.settle('2')
+  expect(f.isAsking('A')).toBe(false)
+})
+
+test('an ask for a tool that is not running changes nothing', async () => {
+  const f = newFlights()
+  f.ask('A', 'Bash')
+  f.start('1', 'A', 'Read')
+  f.ask('A', 'Bash')
+  f.ask('B', 'Read')
+  f.settle('nope')
+  f.end('nope')
+  expect(f.isAsking('A')).toBe(false)
+  expect(f.isAsking('B')).toBe(false)
+})
+
+test("clear empties one subagent's calls and not another's", async () => {
+  const f = newFlights()
+  f.start('1', 'A', 'Bash')
+  f.start('2', 'B', 'Bash')
+  f.ask('A', 'Bash')
+  f.ask('B', 'Bash')
+  f.clear('A')
+  expect(f.isAsking('A')).toBe(false)
+  expect(f.isAsking('B')).toBe(true)
+  f.ask('A', 'Bash')
+  expect(f.isAsking('A')).toBe(false)
+})
+
+type Answer = (result: object) => void
+type Watch = { seed?: AgentRun[]; decision?: object; onSet?: (list: AgentRun[]) => Promise<{ deny: string } | void> | void }
+/** The engine beneath: each call held at its permission check, then at its run; and the subagent list as last stored. */
+const watch = (on: On, o: Watch = {}) => {
+  const seen = { list: o.seed ?? [], writes: 0, checks: [] as Answer[], runs: [] as Answer[] }
+  let isSeeded = o.seed !== undefined
+  on('state.get', (_, e, next) => (isSeeded && e.plugin === 'emberline' && e.key === 'agents' ? ({ value: { value: o.seed, version: 0 } } as never) : next(e)))
+  on('state.set', async (_, e, next) => {
+    if (e.plugin !== 'emberline' || e.key !== 'agents') return next(e)
+    const list = e.value as AgentRun[]
+    const refusal = await o.onSet?.(list)
+    if (refusal) return refusal as never
+    isSeeded = false
+    const r = await next(e)
+    if (JSON.stringify(r).includes('"isSet":true')) {
+      seen.list = list
+      seen.writes++
+    }
+    return r
+  })
+  on('tool.check', () => new Promise(answer => seen.checks.push(answer)) as never)
+  on('tool.run', () => new Promise(answer => seen.runs.push(answer)) as never)
+  on('classic.PermissionRequest', () => (o.decision ? { decision: o.decision } : {}) as never)
+  return seen
+}
+const callTool = ($: Engine, tool: string, agentId?: string) =>
+  ($.tool.call as (e: unknown) => Promise<unknown>)({ tool, agentId })
+const ALLOW = { decision: 'allow' }
+const DENY = { decision: 'deny', reason: 'no' }
+const askFor = ($: Engine, tool_name: string, agent_id?: string) =>
+  ($.classic.PermissionRequest as (e: unknown) => Promise<unknown>)({ tool_name, tool_input: {}, agent_id })
+const endTurn = ($: Engine, agentId: string) =>
+  ($.turn.complete as (e: unknown) => Promise<unknown>)({ agentId, reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false, turnId: 't' })
+
+test("a subagent's call names its tool", async ($, on) => {
+  const seen = watch(on)
+  const clock = await start($, on)
+  await spawn($)
+  const call = callTool($, 'Bash', 'a1')
+  await clock.settle()
+  expect(seen.list[0]?.tool).toBe('Bash')
+  const { writes } = seen
+  seen.checks[0]!(ALLOW)
+  await clock.settle()
+  seen.runs[0]!({ result: {} })
+  await call
+  await clock.settle()
+  expect(seen.list[0]?.tool).toBe('Bash')
+  expect(seen.list[0]?.isWaiting ?? false).toBe(false)
+  expect(seen.writes).toBe(writes) // one state change per call, at its start
+
+  const read = callTool($, 'Read', 'a1') // a tool the main session's row does not watch
+  await clock.settle()
+  expect(seen.list[0]?.tool).toBe('Read')
+  seen.checks[1]!(DENY)
+  await read
+})
+
+test('an approval shows and goes when the call is allowed', async ($, on) => {
+  const seen = watch(on)
+  const clock = await start($, on)
+  await spawn($)
+  const call = callTool($, 'Bash', 'a1')
+  await clock.settle()
+  await askFor($, 'Bash', 'a1')
+  await clock.settle()
+  expect(seen.list[0]?.isWaiting).toBe(true)
+  seen.checks[0]!(ALLOW)
+  await clock.settle()
+  expect(seen.runs.length).toBe(1) // allowed, and still running
+  expect(seen.list[0]?.isWaiting).toBe(false)
+  seen.runs[0]!({ result: {} })
+  await call
+})
+
+test('an approval goes when the call is refused', async ($, on) => {
+  const seen = watch(on)
+  const clock = await start($, on)
+  await spawn($)
+  const call = callTool($, 'Bash', 'a1')
+  await clock.settle()
+  await askFor($, 'Bash', 'a1')
+  await clock.settle()
+  expect(seen.list[0]?.isWaiting).toBe(true)
+  seen.checks[0]!(DENY)
+  await call
+  await clock.settle()
+  expect(seen.runs.length).toBe(0)
+  expect(seen.list[0]?.isWaiting).toBe(false)
+})
+
+test('a decision made by a hook beneath raises nothing', async ($, on) => {
+  const seen = watch(on, { decision: { behavior: 'allow' } })
+  const clock = await start($, on)
+  await spawn($)
+  const call = callTool($, 'Bash', 'a1')
+  await clock.settle()
+  expect(seen.list[0]?.tool).toBe('Bash')
+  const { writes } = seen
+  expect(await askFor($, 'Bash', 'a1')).toEqual({ decision: { behavior: 'allow' } })
+  await clock.settle()
+  expect(seen.list[0]?.isWaiting ?? false).toBe(false)
+  expect(seen.writes).toBe(writes)
+  seen.checks[0]!(DENY)
+  await call
+})
+
+test('the end of its turn clears an approval', async ($, on) => {
+  const seen = watch(on, { seed: [run('a1', { tool: 'Bash', isWaiting: true })] }) // a reload forgot the call
+  const clock = await start($, on)
+  await endTurn($, 'a1')
+  await clock.settle()
+  expect(seen.list[0]?.status).toBe('done')
+  expect(seen.list[0]?.isWaiting ?? false).toBe(false)
+})
+
+test('after a reload, the next call puts the row right', async ($, on) => {
+  const seen = watch(on, { seed: [run('a1', { tool: 'Bash', isWaiting: true })] })
+  const clock = await start($, on)
+  const call = callTool($, 'Bash', 'a1')
+  await clock.settle()
+  expect(seen.list[0]?.isWaiting).toBe(false)
+  seen.checks[0]!(DENY)
+  await call
+})
+
+test('a turn that ends with a prompt open leaves nothing for the next run', async ($, on) => {
+  const seen = watch(on)
+  const clock = await start($, on)
+  await spawn($)
+  const lost = callTool($, 'Bash', 'a1')
+  await clock.settle()
+  await askFor($, 'Bash', 'a1')
+  await clock.settle()
+  expect(seen.list[0]?.isWaiting).toBe(true)
+  await endTurn($, 'a1')
+  await spawn($)
+  const call = callTool($, 'Read', 'a1')
+  await clock.settle()
+  expect(seen.list[0]?.status).toBe('running')
+  expect(seen.list[0]?.tool).toBe('Read')
+  expect(seen.list[0]?.isWaiting ?? false).toBe(false)
+  for (const answer of seen.checks) answer(DENY)
+  await Promise.all([lost, call])
+})
+
+test('an unknown subagent, or the main session, changes nothing', async ($, on) => {
+  const seen = watch(on)
+  const clock = await start($, on)
+  await spawn($)
+  await clock.settle()
+  const { writes } = seen
+  for (const [i, id] of ['stranger', undefined].entries()) {
+    const call = callTool($, 'Bash', id)
+    await clock.settle()
+    await askFor($, 'Bash', id)
+    seen.checks[i]!(ALLOW)
+    await clock.settle()
+    seen.runs[i]!({ result: {} })
+    await call
+    await clock.settle()
+  }
+  expect(seen.writes).toBe(writes)
+  expect(seen.list[0]).not.toHaveProperty('tool')
+  expect(seen.list[0]).not.toHaveProperty('isWaiting')
+})
+
+test('the calls pass through', async ($, on) => {
+  const seen = watch(on)
+  const clock = await start($, on)
+  await spawn($)
+  let n = 0
+  for (const id of ['a1', 'stranger', undefined]) {
+    for (const tool of ['Bash', 'Read']) {
+      const call = callTool($, tool, id)
+      await clock.settle()
+      expect(await askFor($, tool, id)).toEqual({})
+      seen.checks[n]!(ALLOW)
+      await clock.settle()
+      seen.runs[n]!({ result: { answered: n } })
+      expect(await call).toMatchObject({ result: { answered: n } })
+      n++
+      expect([seen.checks.length, seen.runs.length]).toEqual([n, n]) // each ran once
+    }
+  }
+})
+
+for (const [how, onSet] of [
+  ['is refused', async () => ({ deny: 'no' })],
+  ['never lands', () => new Promise<void>(() => {})],
+] as const) {
+  test(`a state write that ${how} costs the row, never the call`, async ($, on) => {
+    const seen = watch(on, { seed: [run('a1')], onSet })
+    const clock = await start($, on)
+    const call = callTool($, 'Read', 'a1')
+    await clock.settle()
+    expect(await askFor($, 'Read', 'a1')).toEqual({})
+    seen.checks[0]!(ALLOW)
+    await clock.settle()
+    seen.runs[0]!({ result: { answered: true } })
+    expect(await call).toMatchObject({ result: { answered: true } })
+    expect(seen.writes).toBe(0)
+  })
+}
+
+test('an approval answered while it is being written does not stay', async ($, on) => {
+  let release: (() => void) | undefined
+  // The first write of it alone is held, so that its retry lands.
+  const seen = watch(on, { onSet: list => (list[0]?.isWaiting && !release ? new Promise<void>(r => { release = r }) : undefined) })
+  const clock = await start($, on)
+  await spawn($)
+  const call = callTool($, 'Bash', 'a1')
+  await clock.settle()
+  await askFor($, 'Bash', 'a1') // its write is held
+  await clock.settle()
+  seen.checks[0]!(ALLOW)
+  await clock.settle()
+  expect(release).toBeDefined()
+  release?.()
+  await clock.settle()
+  expect(seen.list[0]?.tool).toBe('Bash')
+  expect(seen.list[0]?.isWaiting ?? false).toBe(false)
+  seen.runs[0]!({ result: {} })
+  await call
 })

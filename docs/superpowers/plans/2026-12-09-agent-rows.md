@@ -122,7 +122,7 @@ Each row is `<rect class="row">` then its dot and texts; the last line, when the
   - `clear(agentId: string): void`
   - `isAsking(agentId: string): boolean`
 
-- [ ] **Step 1: Write the failing tests.** On `newFlights` alone:
+- [x] **Step 1: Write the failing tests.** On `newFlights` alone:
   - `an approval belongs to its own call`: calls 1 (`Bash`) and 2 (`Read`) of A; `ask(A, 'Bash')`; `end(2)` leaves A asking; `settle(1)` ends it.
   - `two open prompts need two answers`: two `Bash` calls, two asks; after `settle` of one A still asks, after both it does not.
   - `a refusal ends it`: `ask` then `end` of that call.
@@ -138,13 +138,13 @@ Each row is `<rect class="row">` then its dot and texts; the last line, when the
 
   Read the atoms through the Running panel or a stored-list helper like `seedPlan` in `tests/regressions.test.ts`.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.** In `tool.call`, a counted subagent's call starts a flight under `e.tool_use_id` (a counter of its own where absent), sets `tool` once at its start, and ends the flight in a `finally`. `isWaiting` is written only when it changes. In `classic.PermissionRequest`, run `next(e)` first and ask only when its answer has no `decision`. Each piece of bookkeeping sits in its own `try`.
+- [x] **Step 3: Implement.** In `tool.call`, a counted subagent's call starts a flight under `e.tool_use_id` (a counter of its own where absent), sets `tool` once at its start, and ends the flight in a `finally`. `isWaiting` is written only when it changes. In `classic.PermissionRequest`, run `next(e)` first and ask only when its answer has no `decision`. Each piece of bookkeeping sits in its own `try`.
 
-- [ ] **Step 4: Run the tests.** All pass; `validate` lists no new item.
+- [x] **Step 4: Run the tests.** All pass; `validate` lists no new item.
 
-- [ ] **Step 5: Commit** "Subagents: the tool each one uses and the approval it waits for".
+- [x] **Step 5: Commit** "Subagents: the tool each one uses and the approval it waits for".
 
 ---
 

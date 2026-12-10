@@ -10,6 +10,8 @@ import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, st
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
 import { elapsedShare, noteReading, runOutAt } from './pace'
 import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshParkArgs, handoffArgs, ledgerOutcome, missingField, notePayload, parkPayload, parseWhen, statusLine, toCrView } from './cr'
+import { newFlights } from './flights'
+import type { Flights } from './flights'
 import type { AgentRun, BackgroundRun, CacheFacts, ContextMix, CrFields, CrForm, CrMode, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
 import {
   ACCENT, EMPTY, ERROR, HUE, INK, MUTED, ROBO_SIZE, TEXT, ticksSvg, tok, TTL_MS, WARN, WORD,
@@ -735,6 +737,33 @@ const isCounted = async ($: EngineInterface, agentId: string | undefined): Promi
   }
 }
 
+/** Puts a counted subagent's tool, where one is given, and whether it waits on its row. Never throws. */
+const noteRow = async ($: EngineInterface, flights: Flights, agentId: string, tool?: string): Promise<void> => {
+  try {
+    if (!(await isCounted($, agentId))) return
+    // Whether it waits is asked of the flights as the row is written, so two writes that cross leave the latest truth.
+    await update($, agents, list =>
+      list.map(a => (a.id === agentId ? { ...a, tool: tool ?? a.tool, isWaiting: flights.isAsking(agentId) } : a)))
+  } catch {
+    // The row keeps its last word.
+  }
+}
+
+/**
+ * One change to a subagent's calls in flight, then to its row: for a call that starts (`tool`),
+ * or when whether it waits changed. Judged by the flights and not the row, since all the reads of
+ * one hook see the moment of its first. Never throws, and waits for nothing: no tool call is held up.
+ */
+const noteFlight = ($: EngineInterface, flights: Flights, agentId: string, change: () => void, tool?: string): void => {
+  try {
+    const wasAsking = flights.isAsking(agentId)
+    change()
+    if (tool !== undefined || flights.isAsking(agentId) !== wasAsking) void noteRow($, flights, agentId, tool)
+  } catch {
+    // The row misses this change.
+  }
+}
+
 /**
  * A call that starts or stops background work changes the row at once, not at the turn's end.
  * The main agent's alone: a subagent's work reaches the row with the next list. Never throws.
@@ -854,6 +883,9 @@ export const register: Register = (on, options) => {
   const guard: PingGuard = { isPinging: false }
   const crState: CrState = { ledger: '', isBusy: false }
   let toolSeq = 0
+  // Reset on reload too: a subagent's next call or the end of its turn puts its row right.
+  const flights = newFlights()
+  let flightSeq = 0
   // Whether the app has sent a stop list this session. Where an organization withholds the stop hooks,
   // nothing would end a live background entry, so it ends with the turn. Reset on reload, which at worst
   // restarts an entry's age when the next list re-adds it.
@@ -945,14 +977,37 @@ export const register: Register = (on, options) => {
 
   // No .catch: running `next` a second time would run the tool twice. The helpers never throw.
   on('tool.call', async ($, e, next) => {
-    if (!isWatched(e.tool) || (await isCounted($, e.agentId))) return noteBackground($, e, await next(e))
-    const id = ++toolSeq
-    await noteTool($, { id, name: e.tool })
+    const { agentId, tool } = e
+    const callId = e.tool_use_id || `call-${++flightSeq}`
+    // Any loop's, so that nothing is awaited first; noteRow leaves one no spawn counts alone.
+    if (agentId) noteFlight($, flights, agentId, () => flights.start(callId, agentId, tool), tool)
     try {
-      return await noteBackground($, e, await next(e))
+      if (!isWatched(tool) || (await isCounted($, agentId))) return await noteBackground($, e, await next(e))
+      const id = ++toolSeq
+      await noteTool($, { id, name: tool })
+      try {
+        return await noteBackground($, e, await next(e))
+      } finally {
+        await dropTool($, id)
+      }
     } finally {
-      await dropTool($, id)
+      if (agentId) noteFlight($, flights, agentId, () => flights.end(callId))
     }
+  })
+
+  // The call was allowed and is about to run, so its question is over.
+  on('tool.run', async ($, e, next) => {
+    const { agentId, tool_use_id } = e
+    if (agentId) noteFlight($, flights, agentId, () => flights.settle(tool_use_id))
+    return next(e)
+  })
+
+  // The hooks beneath decide first: only a request none of them answered reaches the person.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const answer = await next(e)
+    const { agent_id, tool_name } = e
+    if (agent_id && !answer?.decision) noteFlight($, flights, agent_id, () => flights.ask(agent_id, tool_name))
+    return answer
   })
 
   on('agent.spawn', async ($, e, next) => {
@@ -1091,6 +1146,7 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     if (!e.agentId) inTurn = false
+    else flights.clear(e.agentId)
     const r = await next(e)
     if (e.agentId) {
       const at = await $.clock.now()
