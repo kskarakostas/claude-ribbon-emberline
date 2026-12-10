@@ -26,7 +26,7 @@ const TWO = [
 const props = (isWorking: boolean, bodyColumns = 120) =>
   ({ hasSurvey: false, isCollapsed: false, isWorking, maxRows: 8, bodyColumns, scroll: { offset: 0, bodyRows: 8 }, view: {} }) as const
 
-type Options = { tokens?: number; usage?: typeof HIT | null; rateLimits?: SessionRateLimit[]; cost?: number; categories?: object[]; hold?: Promise<void>; toolResult?: (e: { tool: string }) => object; agentId?: () => string; turnEnd?: Promise<void> }
+type Options = { tokens?: number; usage?: typeof HIT | null; rateLimits?: SessionRateLimit[]; cost?: number; categories?: object[]; hold?: Promise<void>; toolResult?: (e: { tool: string }) => object; agentId?: () => string | undefined; turnEnd?: Promise<void> }
 
 let uses: object[] = []
 const start = async ($: Engine, on: On, o: Options = {}) => {
@@ -84,7 +84,7 @@ const start = async ($: Engine, on: On, o: Options = {}) => {
     await o.turnEnd
     return { text: '' } as never
   })
-  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: o.agentId?.() ?? 'a1' }) as never)
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: o.agentId ? o.agentId() : 'a1' }) as never)
   on('turn.step', async function* () {
     return {
       turnId: 't',
@@ -2157,6 +2157,17 @@ test("a workflow's subagent, which the list never holds, shows until its turn en
 
   await end($, 'answer', 'a1')
   await clock.settle()
+  expect(await actOf($)).toBe('Act 0·0')
+  expect(await rowsSeen($)).toBe(false)
+})
+
+test("a workflow's remote subagent, which comes back with no id, goes on a tick", async ($, on) => {
+  listing(on, () => [])
+  const { clock } = await start($, on, { agentId: () => undefined })
+  await reply($)
+  await ($.agent.spawn as (e: unknown) => Promise<unknown>)({ tool_use_id: 't1', prompt: 'x', description: 'Review', subagentType: 'general-purpose', workflow: { runId: 'wf_1', agentIndex: 1 } })
+  expect(await actOf($)).toBe('Act 1·0')
+  await clock.advance(60_000)
   expect(await actOf($)).toBe('Act 0·0')
   expect(await rowsSeen($)).toBe(false)
 })

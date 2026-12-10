@@ -1065,7 +1065,9 @@ export const register: Register = (on, options) => {
     try {
       const at = await $.clock.now()
       const id = started.agentId ?? e.tool_use_id
-      await update($, agents, list => startRun(list, { id, description: e.description, model: started.model, isWorkflow: e.workflow !== undefined }, at))
+      // One with no id of its own runs elsewhere and never reports its end, so a tick must let it go.
+      const isWorkflow = e.workflow !== undefined && started.agentId !== undefined
+      await update($, agents, list => startRun(list, { id, description: e.description, model: started.model, isWorkflow }, at))
     } catch {
       // The panel misses one row; the spawn stands.
     }
