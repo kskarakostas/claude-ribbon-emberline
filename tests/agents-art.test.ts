@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { agentRowsSvg, MAX_ROWS, modelName, ROW_GAP, ROW_H, stateWord } from '../hooks/agents-art'
+import { agentRowsSvg, MAX_ROWS, modelName, ROW_GAP, ROW_H, ROWS_FOOT, stateWord } from '../hooks/agents-art'
 import { ACCENT, ERROR, MUTED, TEXT, USAGE_SCALE, WARN } from '../hooks/cache-art'
 import { textPx } from '../hooks/plan-art'
 import type { AgentRun } from '../types'
@@ -110,7 +110,9 @@ test('the height follows the rows', async () => {
   expect(MAX_ROWS).toBe(3)
   expect(ROW_H).toBe(22)
   expect(ROW_GAP).toBe(3)
-  for (const [n, h] of [[1, 22], [2, 47], [3, 72], [4, 97], [12, 97]] as const) {
+  // The room under them keeps them clear of the ribbon's button.
+  expect(ROWS_FOOT).toBe(8)
+  for (const [n, h] of [[1, 30], [2, 55], [3, 80], [4, 105], [12, 105]] as const) {
     const drawn = agentRowsSvg(many(n), 590, 0)
     expect(drawn.h).toBe(h)
     expect(drawn.w).toBe(590)
@@ -310,4 +312,69 @@ test('the alt says what runs', async () => {
   expect(agentRowsSvg([session()], 900, 0).alt).toBe('Running: Library: fix the branch, Session, Working, 0s')
   // One among the hidden rows too.
   expect(agentRowsSvg([...many(3), session({ id: 's' })], 900, 0).alt.startsWith('Running: ')).toBe(true)
+})
+
+const LIST = { done: 3, total: 8, step: 4, label: 'Evaluation' }
+const widthOf = (part: string, cls: string): number => Number(part.match(new RegExp(`<rect class="${cls}"[^>]*? width="([\\d.]+)"`))![1])
+/** The words after the title, by their class, in the order they stand. */
+const wordsOf = (source: string): string[] =>
+  (['model', 'state', 'tail'] as const).flatMap(c => textsOf(source, c).map(t => ({ ...t, c }))).sort((a, b) => a.x - b.x).map(t => `${t.c}:${t.text}`)
+
+test("a session's row fills to the share of its steps done", async () => {
+  for (const [isWaiting, colour] of [[false, ACCENT], [true, WARN]] as const) {
+    const { source } = agentRowsSvg([session({ isWaiting, progress: { list: LIST } })], 800, 0)
+    expect(count(source, 'fill')).toBe(1)
+    expect(widthOf(source, 'fill')).toBe(300)
+    expect(fillOf(source, 'rect', 'fill')).toBe(colour)
+    // Over the row and under its words.
+    expect(source.indexOf('class="row"')).toBeLessThan(source.indexOf('class="fill"'))
+    expect(source.indexOf('class="fill"')).toBeLessThan(source.indexOf('class="desc"'))
+  }
+  expect(widthOf(agentRowsSvg([session({ progress: { list: { ...LIST, done: 8 } } })], 800, 0).source, 'fill')).toBe(800)
+  for (const progress of [undefined, { tool: 'Bash' }, { list: { ...LIST, done: 0 } }]) {
+    expect(count(agentRowsSvg([session(progress ? { progress } : {})], 800, 0).source, 'fill')).toBe(0)
+  }
+})
+
+test("a session's words", async () => {
+  const words = (o: Partial<AgentRun>) => wordsOf(agentRowsSvg([session(o)], 900, 0).source)
+  expect(words({ progress: { tool: 'Bash', list: LIST } })).toEqual(['state:4/8 Evaluation', 'tail:Bash'])
+  expect(words({ progress: { tool: 'Bash', list: LIST }, isWaiting: true })).toEqual(['state:Needs you', 'tail:4/8 Evaluation'])
+  expect(words({ progress: { tool: 'mcp__x__getIssue' } })).toEqual(['model:Session', 'state:Working', 'tail:getIssue'])
+  expect(words({ progress: { tool: 'Bash' }, isWaiting: true })).toEqual(['model:Session', 'state:Needs you'])
+  expect(words({})).toEqual(['model:Session', 'state:Working'])
+  const { source } = agentRowsSvg([session({ progress: { tool: 'Bash', list: LIST } })], 900, 0)
+  expect(fillOf(source, 'text', 'state')).toBe(ACCENT)
+  expect(fillOf(source, 'text', 'tail')).toBe(MUTED)
+})
+
+test("a subagent's row has no fill and no last word", async () => {
+  const { source } = agentRowsSvg([run({ tool: 'Bash', progress: { tool: 'Read', list: LIST } })], 900, 0)
+  expect(count(source, 'fill')).toBe(0)
+  expect(wordsOf(source)).toEqual(['model:Opus 5.5', 'state:Bash'])
+})
+
+test("a session's words never meet the time", async () => {
+  for (const w of [300, 600, 900]) {
+    for (const n of [1, 40, 200]) {
+      for (const isWaiting of [false, true]) {
+        const progress = { tool: 'x'.repeat(n), list: { done: 9, total: 100, step: 100, label: 'W'.repeat(n) } }
+        const { source } = agentRowsSvg([session({ description: 'A long title for a session '.repeat(4), isWaiting, progress })], w, 3_600_000)
+        const end = Math.max(...(['desc', 'model', 'state', 'tail'] as const).flatMap(c => textsOf(source, c)).map(t => t.x + textPx(t.text, 12)))
+        expect(end).toBeLessThanOrEqual(timeStart(source, w))
+        // The title keeps its room, and the step shows.
+        expect(textsOf(source, 'desc').length).toBe(1)
+        expect(textsOf(source, 'state').length).toBe(1)
+      }
+    }
+  }
+})
+
+test("a label's markup is escaped", async () => {
+  const { source } = agentRowsSvg([session({ progress: { tool: 'a<b>', list: { ...LIST, label: '<i>&' } } })], 900, 0)
+  expect(wordsOf(source)).toEqual(['state:4/8 &lt;i&gt;&amp;', 'tail:a&lt;b&gt;'])
+})
+
+test('the alt reads the step out', async () => {
+  expect(agentRowsSvg([session({ progress: { tool: 'Bash', list: LIST } })], 900, 52_000).alt).toBe('Running: Library: fix the branch, 4/8 Evaluation, Bash, 52s')
 })

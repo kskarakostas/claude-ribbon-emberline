@@ -5,6 +5,7 @@
 import { runAtOf } from './agents'
 import { ACCENT, ERROR, MUTED, svgDoc, TEXT, USAGE_SCALE, WARN } from './cache-art'
 import { esc, textPx } from './plan-art'
+import { shareOf, stepText } from './progress'
 import { fmtSpan, shortName } from './running'
 import type { AgentRun, AgentStatus } from '../types'
 
@@ -12,6 +13,8 @@ import type { AgentRun, AgentStatus } from '../types'
 export const MAX_ROWS = 3
 export const ROW_H = 22
 export const ROW_GAP = 3
+/** Room under the last row: the ribbon's button stands taller than its line and would reach up onto the row. */
+export const ROWS_FOOT = 8
 
 const FONT = 12
 /** From the row's left and right edge to what is drawn on it. */
@@ -22,6 +25,8 @@ const DOT_R = 3.5
 const RADIUS = 6
 /** The row is its colour at this opacity, on the band. */
 const TINT = 0.16
+/** And over that, as far as a nested session's steps are done. */
+const FILL_TINT = 0.22
 /** Where the description starts, after the dot. */
 const TEXT_X = PAD + 2 * DOT_R + 8
 /** The description keeps this much room, or its own width if less, whatever the names beside it: about 18 letters. */
@@ -70,6 +75,15 @@ const descOf = (run: AgentRun): string => plain(run.description ?? '')
 /** The model's name; empty when it has none. */
 const modelOf = (run: AgentRun): string => modelName(run.model ?? '')
 
+/** The words after the title: a grey one, one in the row's colour, and a grey one; empty where there is none. */
+const wordsOf = (run: AgentRun): { lead: string; state: string; tail: string } => {
+  if (!run.isSession) return { lead: modelOf(run), state: stateWord(run), tail: '' }
+  const step = stepText(run.progress)
+  const tool = run.progress?.tool ? shortName(run.progress.tool) : ''
+  const lead = step ? '' : modelOf(run)
+  return run.isWaiting ? { lead, state: stateWord(run), tail: step } : { lead, state: step || stateWord(run), tail: tool }
+}
+
 /** The text cut to fit in `max` px and ended with `…`; empty when not even the dots fit. */
 const clip = (text: string, max: number): string => {
   if (textPx(text, FONT) <= max) return text
@@ -103,23 +117,30 @@ const label = (cls: string, x: number, y: number, fill: string, body: string, mo
 const rowSvg = (run: AgentRun, y: number, widthPx: number, now: number): string => {
   const colour = colourOf(run)
   const time = timeOf(run, now)
-  // What the three texts and the gaps between them may take, up to a gap short of the time.
+  const words = wordsOf(run)
+  const gaps = 2 * GAP + (words.tail ? GAP : 0)
+  // What the texts and the gaps between them may take, up to a gap short of the time.
   const room = widthPx - PAD - textPx(time, FONT) - GAP - TEXT_X
   const desc = descOf(run)
-  // The description keeps its room first; the model and the state word share the rest, each clipped to its part.
-  const tail = Math.max(0, room - Math.min(textPx(desc, FONT), DESC_KEEP_PX) - 2 * GAP)
-  const model = clip(modelOf(run), Math.min(MODEL_MAX_PX, tail))
-  const state = clip(stateWord(run), Math.min(STATE_MAX_PX, tail - textPx(model, FONT)))
-  const descShown = clip(desc, room - textPx(model, FONT) - textPx(state, FONT) - 2 * GAP)
-  const modelX = TEXT_X + taken(descShown)
-  const stateX = modelX + taken(model)
+  // The description keeps its room first; the words share the rest in turn, each clipped to what is left.
+  const rest = Math.max(0, room - Math.min(textPx(desc, FONT), DESC_KEEP_PX) - gaps)
+  const lead = clip(words.lead, Math.min(MODEL_MAX_PX, rest))
+  const state = clip(words.state, Math.min(STATE_MAX_PX, rest - textPx(lead, FONT)))
+  const tail = clip(words.tail, Math.min(STATE_MAX_PX, rest - textPx(lead, FONT) - textPx(state, FONT)))
+  const descShown = clip(desc, room - textPx(lead, FONT) - textPx(state, FONT) - textPx(tail, FONT) - gaps)
+  const leadX = TEXT_X + taken(descShown)
+  const stateX = leadX + taken(lead)
+  const tailX = stateX + taken(state)
+  const doneW = run.isSession ? px(widthPx * shareOf(run.progress)) : 0
   const base = y + ROW_H / 2 + FONT * 0.36
   return (
     `<rect class="row" x="0" y="${y}" width="${widthPx}" height="${ROW_H}" rx="${RADIUS}" fill="${colour}" fill-opacity="${TINT}"/>` +
+    (doneW > 0 ? `<rect class="fill" x="0" y="${y}" width="${doneW}" height="${ROW_H}" rx="${RADIUS}" fill="${colour}" fill-opacity="${FILL_TINT}"/>` : '') +
     `<circle class="dot" cx="${px(PAD + DOT_R)}" cy="${y + ROW_H / 2}" r="${DOT_R}" fill="${colour}"/>` +
     label('desc', TEXT_X, base, TEXT, descShown) +
-    label('model', modelX, base, MUTED, model) +
+    label('model', leadX, base, MUTED, lead) +
     label('state', stateX, base, colour, state) +
+    label('tail', tailX, base, MUTED, tail) +
     label('time', widthPx - PAD, base, MUTED, time, ' text-anchor="end"')
   )
 }
@@ -132,7 +153,7 @@ export const agentRowsSvg = (rows: readonly AgentRun[], widthPx: number, now: nu
   const shown = rows.slice(0, MAX_ROWS)
   const hidden = rows.slice(MAX_ROWS)
   const lines = shown.length + (hidden.length > 0 ? 1 : 0)
-  const h = lines * ROW_H + (lines - 1) * ROW_GAP
+  const h = lines * ROW_H + (lines - 1) * ROW_GAP + ROWS_FOOT
   const restY = shown.length * (ROW_H + ROW_GAP)
 
   const g =
@@ -142,7 +163,10 @@ export const agentRowsSvg = (rows: readonly AgentRun[], widthPx: number, now: nu
         label('more', TEXT_X, restY + ROW_H / 2 + FONT * 0.36, MUTED, restOf(hidden))
       : '')
 
-  const said = shown.map(r => [descOf(r), modelOf(r), stateWord(r), timeOf(r, now)].filter(Boolean).join(', '))
+  const said = shown.map(r => {
+    const { lead, state, tail } = wordsOf(r)
+    return [descOf(r), lead, state, tail, timeOf(r, now)].filter(Boolean).join(', ')
+  })
   const what = rows.some(r => r.isSession) ? 'Running' : 'Subagents'
   const alt = `${what}: ${(hidden.length > 0 ? [...said, restOf(hidden)] : said).join('; ')}`
   return { source: svgDoc(widthPx, h, g, true, false), w: widthPx, h, alt }

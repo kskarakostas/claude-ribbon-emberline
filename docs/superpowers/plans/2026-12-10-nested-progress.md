@@ -109,7 +109,7 @@ A session's row reads, after its title, up to three words: grey, in colour, grey
 
 The fill is `<rect class="fill">` right after the row's own, from its left edge, `shareOf` of its width, same colour, height and corners, opacity `FILL_TINT = 0.22`; none at a share of 0. The last word is class `tail`. The room left after the title's own goes to the first word, then the coloured one, then the last, each clipped. A subagent's row keeps its words and has no fill.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `a session's row fills to the share of its steps done`: 3 of 8 on 800 px: one `fill` rect, width 300, `ACCENT`; waiting, `WARN`; 0 of 8, none; 8 of 8, width 800.
   - `a session's words`: the four rows of the table, as the `model`, `state` and `tail` texts; with `mcp__x__getIssue` the last word is `getIssue`.
   - `a subagent's row has no fill and no last word`, with `progress` set by mistake too.
@@ -118,13 +118,13 @@ The fill is `<rect class="fill">` right after the row's own, from its left edge,
   - `the alt reads the step out`: `Running: Library: fix the branch, 4/8 Evaluation, Bash, 52s`.
   - `the rows leave room under them`: the height is the rows' plus `ROWS_FOOT`. Update `the height follows the rows`.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests.** All pass.
+- [x] **Step 4: Run the tests.** All pass.
 
-- [ ] **Step 5: Commit** "Nested progress: rows that fill up, and room under them".
+- [x] **Step 5: Commit** "Nested progress: rows that fill up, and room under them".
 
 ---
 
