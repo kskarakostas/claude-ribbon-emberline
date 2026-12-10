@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { agentRowsSvg, MAX_ROWS, modelName, ROW_GAP, ROW_H, ROWS_FOOT, stateWord } from '../hooks/agents-art'
+import { agentRowsSvg, MAX_ROWS, modelName, ROW_GAP, ROW_H, ROWS_FOOT, SOFT, stateWord } from '../hooks/agents-art'
 import { ACCENT, ERROR, MUTED, TEXT, USAGE_SCALE, WARN } from '../hooks/cache-art'
 import { textPx } from '../hooks/plan-art'
 import type { AgentRun } from '../types'
@@ -345,7 +345,14 @@ test("a session's words", async () => {
   expect(words({})).toEqual(['model:Session', 'state:Working'])
   const { source } = agentRowsSvg([session({ progress: { tool: 'Bash', list: LIST } })], 900, 0)
   expect(fillOf(source, 'text', 'state')).toBe(ACCENT)
-  expect(fillOf(source, 'text', 'tail')).toBe(MUTED)
+  expect(fillOf(source, 'text', 'tail')).toBe(SOFT)
+})
+
+test('what is grey on a row reads on its fill too', async () => {
+  const time = (progress: AgentRun['progress']) => fillOf(agentRowsSvg([session({ progress })], 900, 0).source, 'text', 'time')
+  expect(time({ list: { ...LIST, done: 8 } })).toBe(SOFT)
+  expect(time({ list: { ...LIST, done: 0 } })).toBe(MUTED)
+  expect(time({ tool: 'Bash' })).toBe(MUTED)
 })
 
 test("a subagent's row has no fill and no last word", async () => {

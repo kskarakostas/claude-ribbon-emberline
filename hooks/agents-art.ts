@@ -26,7 +26,9 @@ const RADIUS = 6
 /** The row is its colour at this opacity, on the band. */
 const TINT = 0.16
 /** And over that, as far as a nested session's steps are done. */
-const FILL_TINT = 0.22
+const FILL_TINT = 0.16
+/** Grey that reads on the fill, where `MUTED` is too faint. */
+export const SOFT = '#c4c4c4'
 /** Where the description starts, after the dot. */
 const TEXT_X = PAD + 2 * DOT_R + 8
 /** The description keeps this much room, or its own width if less, whatever the names beside it: about 18 letters. */
@@ -140,8 +142,8 @@ const rowSvg = (run: AgentRun, y: number, widthPx: number, now: number): string 
     label('desc', TEXT_X, base, TEXT, descShown) +
     label('model', leadX, base, MUTED, lead) +
     label('state', stateX, base, colour, state) +
-    label('tail', tailX, base, MUTED, tail) +
-    label('time', widthPx - PAD, base, MUTED, time, ' text-anchor="end"')
+    label('tail', tailX, base, SOFT, tail) +
+    label('time', widthPx - PAD, base, doneW > 0 ? SOFT : MUTED, time, ' text-anchor="end"')
   )
 }
 
