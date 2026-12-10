@@ -35,6 +35,9 @@ export type ToolRun = { id: number; name: string; startedAt: number }
 /** Background work in flight, its kind (`shell`, `monitor`, …), and when the band first saw it. */
 export type BackgroundRun = { id: string; label: string; kind: string; seenAt: number }
 
+/** A nested session that works, or waits for the person, and when the band first saw it so. */
+export type NestedRun = { id: string; title: string; isWaiting: boolean; seenAt: number }
+
 /** What occupies the context, by category, against the window. */
 export type ContextMix = { rows: { name: string; tokens: number }[]; window: number }
 
@@ -58,6 +61,8 @@ export type AgentRun = {
   isWaiting?: boolean
   /** A workflow script started it: the engine's own list never holds it. */
   isWorkflow?: true
+  /** A nested session's row, not a subagent's. */
+  isSession?: true
   tokens: number
   costUsd: number | null
 }
@@ -128,6 +133,7 @@ declare module 'claude-code' {
       agents: AgentRun[]
       tools: ToolRun[]
       background: BackgroundRun[]
+      nested: NestedRun[]
       mix: ContextMix | null
       warnedFor: number
       warm: Warm

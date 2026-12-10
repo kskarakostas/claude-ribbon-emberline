@@ -1,6 +1,6 @@
 # Nested Sessions Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** A nested session that works, or waits for the person, shows on its parent's ribbon: a row, a third number on the Act button, and a section in its panel.
 
@@ -38,12 +38,12 @@
 
 Done by the main session, not a subagent: it needs a live desktop session. Nothing of it is kept.
 
-- [ ] **Step 1: Write a throwaway mod** where the `plugin-authoring` skill says a mod made in this session goes. Its `session.start` hook, and a `/nested-probe` command, read `$.env.get('CLAUDE_CODE_HOST_SESSION_ID')`, make the call of the Global Constraints, and log the id, the time taken, `isError` and the first 300 characters with `$.ui.log`.
+- [x] **Step 1: Write a throwaway mod** where the `plugin-authoring` skill says a mod made in this session goes. Its `session.start` hook, and a `/nested-probe` command, read `$.env.get('CLAUDE_CODE_HOST_SESSION_ID')`, make the call of the Global Constraints, and log the id, the time taken, `isError` and the first 300 characters with `$.ui.log`.
 
-- [ ] **Step 2: Run it** and read the log. If only Kostas can load it, ask him for that one step.
+- [x] **Step 2: Run it** and read the log. If only Kostas can load it, ask him for that one step.
   Pass: the id is this session's (`local_5d0f9ccf-ef7b-479e-ad2e-67e7122621b4`), the answer parses as a JSON array, no permission prompt comes, no row joins the transcript, and it takes under 500 ms.
 
-- [ ] **Step 3: Record the answer's shape and time** in the SDD ledger, and remove the probe.
+- [x] **Step 3: Record the answer's shape and time** in the SDD ledger, and remove the probe.
   Any fail but the time: **stop and tell Kostas.** Over 500 ms: poll at 60 and 20 seconds instead of 30 and 10, and say so.
 
 ---
@@ -59,12 +59,12 @@ Done by the main session, not a subagent: it needs a live desktop session. Nothi
 - Consumes: `rowsOf(list: readonly AgentRun[]): AgentRun[]` and `runAtOf(a: AgentRun): number` from `hooks/agents.ts`.
 - Produces:
   - In `types/index.d.ts`: `NestedRun = { id: string; title: string; isWaiting: boolean; seenAt: number }`; `AgentRun` gains `isSession?: true`; `PluginState.emberline` gains `nested: NestedRun[]`.
-  - `sessionsIn(content: readonly { type: string; text?: string }[]): readonly unknown[] | null`: the array in the first text block, or null when there is none.
+  - `sessionsIn(content: readonly { type: string; text?: string }[]): readonly unknown[] | null`: the array in the first text block; empty for the app's own `No other sessions found.`, which it answers in place of an empty list; else null.
   - `nestedFrom(sessions: readonly unknown[], me: string, held: readonly NestedRun[], now: number): NestedRun[]`: those that show, the waiting first, then the newest `seenAt`. An entry held already keeps its `seenAt`, also when it goes from working to waiting.
   - `sameNested(a: readonly NestedRun[], b: readonly NestedRun[]): boolean`: so that an unchanged list is not written.
   - `allRows(crew: readonly AgentRun[], nested: readonly NestedRun[]): AgentRun[]`: `rowsOf(crew)` with one running `isSession` entry per nested session (`description` its title, `model: 'Session'`, `startedAt` and `runAt` its `seenAt`). Waiting, running, then ended; the newest first within the first two, and the ended keep the order of `rowsOf`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/nested.test.ts`, on entries shaped as the app's: `{ sessionId, title, isRunning, state, nestedUnder, startedBy, sideChat }`.
+- [x] **Step 1: Write the failing tests** in `tests/nested.test.ts`, on entries shaped as the app's: `{ sessionId, title, isRunning, state, nestedUnder, startedBy, sideChat }`.
   - `a nested session that works or waits shows`: with `me` `'p'`, of five under `p` with states `working`, `needs_input`, `idle`, `unread`, `failed`, the result is the second (`isWaiting: true`), then the first.
   - `only those directly under this session`: one nested under `q`, one with no parent, and the parent of `p` itself give `[]`.
   - `startedBy stands in where nestedUnder is missing`, and `nestedUnder: 'q'` with `startedBy: 'p'` gives `[]`.
@@ -72,18 +72,18 @@ Done by the main session, not a subagent: it needs a live desktop session. Nothi
   - `with no state, isRunning stands in`: `true` works, `false` gives `[]`.
   - `the time counts from when it was first seen`: held at `seenAt: 100`, polled at 900 as waiting: 100. Dropped by a poll at 900, back at 950: 950.
   - `an entry of another shape is passed over`: `null`, `7`, `{}` and one with no `sessionId` beside a good one give the good one. One with no title reads `Untitled session`.
-  - `the list is read from the first text block`: `[{ type: 'text', text: '[]' }]` gives `[]`; `'oops'`, `'{}'`, no blocks, and an image block alone give null.
+  - `the list is read from the first text block`: `[{ type: 'text', text: '[]' }]` gives `[]`, as does the text `No other sessions found.`; `'oops'`, `'{}'`, no blocks, and an image block alone give null.
   - `what waits comes first, whoever it is`: `allRows` of two running subagents, a waiting one, a working session and a waiting one: the two waiting lead, and all five are there.
   - `a nested session shows with no subagent running`: `allRows([], [one])` has one entry.
   - `without nested sessions the rows are the subagents'`: equal to `rowsOf(crew)`.
 
-- [ ] **Step 2: Run them to see them fail.** Run: `claude plugin test .` Expected: the new file fails to load, `../hooks/nested` missing.
+- [x] **Step 2: Run them to see them fail.** Run: `claude plugin test .` Expected: the new file fails to load, `../hooks/nested` missing.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests.** All pass; `claude plugin validate .` still reads 41.
+- [x] **Step 4: Run the tests.** All pass; `claude plugin validate .` still reads 41.
 
-- [ ] **Step 5: Commit** "Nested sessions: which ones show, and in what order".
+- [x] **Step 5: Commit** "Nested sessions: which ones show, and in what order".
 
 ---
 
