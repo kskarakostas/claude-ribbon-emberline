@@ -159,13 +159,13 @@ How it behaves:
 **Files:**
 - Modify: `README.md`, `.claude-plugin/plugin.json` (`1.12.0`)
 
-- [ ] **Step 1: README.** A bullet `Nested sessions.` after `Approval.`: what shows and when, the two words, the shared limit of three, direct children only, desktop only, up to 30 seconds late, nothing sent to a model. The Act bullet gains the third number and the panel's section; the twinkle bullet, nested sessions. Every sentence is checked against the code.
+- [x] **Step 1: README.** A bullet `Nested sessions.` after `Approval.`: what shows and when, the two words, the shared limit of three, direct children only, desktop only, up to 30 seconds late, nothing sent to a model. The Act bullet gains the third number and the panel's section; the twinkle bullet, nested sessions. Every sentence is checked against the code.
 
-- [ ] **Step 2: Set the version** to `1.12.0`.
+- [x] **Step 2: Set the version** to `1.12.0`.
 
-- [ ] **Step 3: Run the tests and validate** as in Task 4, Step 4.
+- [x] **Step 3: Run the tests and validate** as in Task 4, Step 4.
 
-- [ ] **Step 4: Commit** "1.12.0: nested sessions on the ribbon".
+- [x] **Step 4: Commit** "1.12.0: nested sessions on the ribbon".
 
 - [ ] **Step 5: Live check, by Kostas** after he merges and runs `/reload-plugins`, in a session with nested ones:
   1. Start work in a nested session: a row, and a third number, within 30 seconds.
