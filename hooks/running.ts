@@ -58,7 +58,7 @@ const clipTo = (text: string, max: number): string => (text.length > max ? `${te
 
 const clipLabel = (text: string): string => clipTo(text, BACKGROUND_CHARS)
 
-const shortName = (tool: string): string => (tool.startsWith('mcp__') ? tool.slice(tool.lastIndexOf('__') + 2) : tool)
+export const shortName = (tool: string): string => (tool.startsWith('mcp__') ? tool.slice(tool.lastIndexOf('__') + 2) : tool)
 
 /** Past this many, background work shows as a count: a fan-out of agents leaves many shells. */
 const BACKGROUND_NAMED = 2

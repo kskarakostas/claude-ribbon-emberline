@@ -84,7 +84,7 @@
 
 Each row is `<rect class="row">` then its dot and texts; the last line, when there are more than three, is `<rect class="rest">` and its text.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `a model reads as its name`: `claude-opus-5-5` gives `Opus 5.5`; `claude-opus-5` gives `Opus 5`; `claude-haiku-4-5-20251001` gives `Haiku 4.5`; `my-model` stays.
   - `a state reads as a word`: running with no tool `Starting`; running with `Bash` `Bash`; with `mcp__dd72da63__getJiraIssue` `getJiraIssue`; waiting `Needs approval`; then `Failed`, `Stopped`, `Done`.
   - `one row per subagent up to three, then the rest`: three give three `class="row"` and no `class="rest"`; twelve give three and `9 more`; five of which two hidden ones are done give `2 more, 2 finished`.
@@ -95,13 +95,13 @@ Each row is `<rect class="row">` then its dot and texts; the last line, when the
   - `it embeds no font`: no `@font-face`, no `data:`.
   - `the alt reads the rows out`: starts `Subagents: Review the diff, Opus 5.5, Bash, 2m`.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.** Dot, description, model and state word from the left, 12 px apart by `textPx(text, 12)`; the time ends 12 px from the right. The description takes what is left and is clipped with `…`. Move `shortName` in `hooks/running.ts` to an export rather than copy it.
+- [x] **Step 3: Implement.** Dot, description, model and state word from the left, 12 px apart by `textPx(text, 12)`; the time ends 12 px from the right. The description takes what is left and is clipped with `…`. Move `shortName` in `hooks/running.ts` to an export rather than copy it.
 
-- [ ] **Step 4: Run the tests.** All pass.
+- [x] **Step 4: Run the tests.** All pass.
 
-- [ ] **Step 5: Commit** "Subagent rows: the drawing".
+- [x] **Step 5: Commit** "Subagent rows: the drawing".
 
 ---
 

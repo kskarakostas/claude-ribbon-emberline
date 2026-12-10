@@ -48,7 +48,7 @@ export const ordered = (list: readonly AgentRun[]): AgentRun[] =>
   )
 
 /** When the current run began; a list stored by an older version has no `runAt`. */
-const runAtOf = (a: AgentRun): number => a.runAt ?? a.startedAt
+export const runAtOf = (a: AgentRun): number => a.runAt ?? a.startedAt
 
 /** A subagent that ended: its status, its end, and no approval left to wait for. */
 const ended = (a: AgentRun, status: AgentStatus, now: number): AgentRun => {
