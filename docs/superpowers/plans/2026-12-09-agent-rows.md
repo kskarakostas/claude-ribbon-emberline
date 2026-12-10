@@ -193,13 +193,13 @@ Amended 2026-12-10: the approval comes from Claude Code's notification and not f
 **Files:**
 - Modify: `.claude-plugin/plugin.json`, `README.md`, `docs/superpowers/plans/2026-12-09-agent-rows.md` (ticks)
 
-- [ ] **Step 1: Version** `1.11.0`.
+- [x] **Step 1: Version** `1.11.0`.
 
-- [ ] **Step 2: README**, "The upper row": the rows, where they show, their order and colours, and the amber bar; the count remains where they do not show. "On request": a subagent waiting on its own background work counts as running on the Act button.
+- [x] **Step 2: README**, "The upper row": the rows, where they show, their order and colours, and the amber bar; the count remains where they do not show. "On request": a subagent waiting on its own background work counts as running on the Act button.
 
-- [ ] **Step 3: Run** `claude plugin test .` (all pass) and `claude plugin validate .` (41).
+- [x] **Step 3: Run** `claude plugin test .` (all pass) and `claude plugin validate .` (41).
 
-- [ ] **Step 4: Commit** "Subagent rows docs, version 1.11.0".
+- [x] **Step 4: Commit** "Subagent rows docs, version 1.11.0".
 
 - [ ] **Step 5: Live check on the desktop, by K. S. Karakostas,** with four or more subagents running:
   1. Do the rows flicker as tools change? If so, tool names update at most once a second.
