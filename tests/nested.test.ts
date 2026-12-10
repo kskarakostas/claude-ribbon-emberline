@@ -55,9 +55,21 @@ test('only those directly under this session', async () => {
   expect(nestedFrom(list, 'p', [], 900)).toEqual([])
 })
 
-test('startedBy stands in where nestedUnder is missing, and only there', async () => {
-  expect(ids(nestedFrom([listed('a', { nestedUnder: undefined })], 'p', [], 900))).toEqual(['a'])
+test('startedBy stands in where the app cannot say what nests where', async () => {
+  // Its window then gives neither the parent nor the state.
+  expect(ids(nestedFrom([listed('a', { nestedUnder: undefined, state: undefined, isRunning: true })], 'p', [], 900))).toEqual(['a'])
   expect(nestedFrom([listed('a', { nestedUnder: 'q' })], 'p', [], 900)).toEqual([])
+})
+
+test('one moved to the top level no longer counts', async () => {
+  for (const state of ['working', 'needs_input']) expect(nestedFrom([listed('a', { nestedUnder: undefined, state })], 'p', [nest('a', 100)], 900)).toEqual([])
+})
+
+test('two first seen together keep their order, however the app lists them', async () => {
+  const [a, b] = [listed('a'), listed('b')]
+  const one = nestedFrom([a, b], 'p', [], 900)
+  expect(nestedFrom([b, a], 'p', [], 900)).toEqual(one)
+  expect(sameNested(one, nestedFrom([b, a], 'p', one, 910))).toBe(true)
 })
 
 test('a side chat does not count', async () => {

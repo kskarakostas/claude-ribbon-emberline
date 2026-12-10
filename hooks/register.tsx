@@ -782,13 +782,13 @@ const NESTED_IDLE_MS = 30_000
 /** Without a good answer this long, what shows may no longer be so, and goes. PROPOSED. */
 const NESTED_LOST_MS = 60_000
 
-/** The app's id for this session, and when it was last asked and last answered well. One per `register`, lost on reload. */
-type NestedPoll = { readonly me: string; triedAt: number; goodAt: number }
+/** The app's id for this session, the ticks since it was last asked, and when it last answered well. Lost on reload. */
+type NestedPoll = { readonly me: string; ticks: number; goodAt: number }
 
 /** Asks the app which sessions nested under this one work or wait. It goes to no model and asks for no approval. Never throws. */
 const pollNested = async ($: EngineInterface, poll: NestedPoll): Promise<void> => {
   try {
-    poll.triedAt = await $.clock.now()
+    poll.ticks = 0
     const answer = await inTime($, $.mcp.call('ccd_session_mgmt', 'list_sessions', { linked: true, limit: 100 }))
     const sessions = answer && !answer.isError ? sessionsIn(answer.content) : null
     const now = await $.clock.now()
@@ -805,7 +805,8 @@ const pollNested = async ($: EngineInterface, poll: NestedPoll): Promise<void> =
 /** Polls when one shows, or when the last poll is long enough ago. Never throws. */
 const tickNested = async ($: EngineInterface, poll: NestedPoll): Promise<void> => {
   try {
-    const isDue = (await $.clock.now()) - poll.triedAt >= NESTED_IDLE_MS
+    // Counted, not timed: a tick that reads the clock a millisecond early would put the poll off to the next.
+    const isDue = ++poll.ticks * NESTED_TICK_MS >= NESTED_IDLE_MS
     if (isDue || (await read($, nested)).length > 0) await pollNested($, poll)
   } catch {
     // The next tick tries again.
@@ -1010,8 +1011,7 @@ export const register: Register = (on, options) => {
     // Only the desktop app gives a session this id, and only it knows of nested ones. Not awaited: it may be slow to answer.
     const me = await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => undefined)
     if (me) {
-      const now = await $.clock.now()
-      const poll: NestedPoll = { me, triedAt: now, goodAt: now }
+      const poll: NestedPoll = { me, ticks: 0, goodAt: await $.clock.now() }
       void pollNested($, poll)
       $.clock.every(NESTED_TICK_MS, () => tickNested($, poll))
     }

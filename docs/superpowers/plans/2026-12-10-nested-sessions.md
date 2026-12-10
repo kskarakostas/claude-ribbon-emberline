@@ -67,7 +67,7 @@ Done by the main session, not a subagent: it needs a live desktop session. Nothi
 - [x] **Step 1: Write the failing tests** in `tests/nested.test.ts`, on entries shaped as the app's: `{ sessionId, title, isRunning, state, nestedUnder, startedBy, sideChat }`.
   - `a nested session that works or waits shows`: with `me` `'p'`, of five under `p` with states `working`, `needs_input`, `idle`, `unread`, `failed`, the result is the second (`isWaiting: true`), then the first.
   - `only those directly under this session`: one nested under `q`, one with no parent, and the parent of `p` itself give `[]`.
-  - `startedBy stands in where nestedUnder is missing`, and `nestedUnder: 'q'` with `startedBy: 'p'` gives `[]`.
+  - `startedBy stands in where the app cannot say what nests where` (neither `nestedUnder` nor `state`); `nestedUnder: 'q'` with `startedBy: 'p'` gives `[]`, and so does a `state` with no `nestedUnder`, one moved to the top level.
   - `a side chat does not count`: `sideChat: true` gives `[]`.
   - `with no state, isRunning stands in`: `true` works, `false` gives `[]`.
   - `the time counts from when it was first seen`: held at `seenAt: 100`, polled at 900 as waiting: 100. Dropped by a poll at 900, back at 950: 950.
@@ -124,9 +124,9 @@ Done by the main session, not a subagent: it needs a live desktop session. Nothi
 - Produces: the atom `nested`; `NESTED_TICK_MS = 10_000`, `NESTED_IDLE_MS = 30_000`, `NESTED_LOST_MS = 60_000`.
 
 How it behaves:
-- The poll's state (the host id, the last try's time, the last good answer's time) is made in `register`, as `crState` is, so a reload starts it afresh. The last good answer's time starts as the session start's.
+- The poll's state (the host id, the ticks since the last try, the last good answer's time) starts afresh on a reload. The last good answer's time starts as the session start's.
 - `session.start` reads the host id and, with one, polls once and starts `$.clock.every(NESTED_TICK_MS, ...)`. Nothing awaits either.
-- A tick polls when `nested` is not empty or the last try began at least `NESTED_IDLE_MS` ago. `inTime` ends each poll within 2 s, so two never overlap.
+- A tick polls when `nested` is not empty or `NESTED_IDLE_MS` worth of ticks have passed since the last try. `inTime` ends each poll within 2 s, so two never overlap.
 - A good answer (not `isError`, and `sessionsIn` not null) writes `nested` only when `sameNested` says it changed. Any other leaves it, and clears it once the last good answer is `NESTED_LOST_MS` old.
 - Render: `agentRuns` is `allRows(crew, nested)` under today's conditions; `isActive` and the Act button's dimming count nested sessions too; `isAsking` is also true when one waits.
 

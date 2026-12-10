@@ -32,21 +32,23 @@ type Listed = {
 
 /**
  * The nested sessions that show: those directly under `me` that work or wait for the person, the
- * waiting first, then the newest seen. One held already keeps the time it was first seen.
+ * waiting first, then the newest seen. One held already keeps the time it was first seen. Those seen
+ * together go by id: the app's own order may change from one answer to the next.
  */
 export const nestedFrom = (sessions: readonly unknown[], me: string, held: readonly NestedRun[], now: number): NestedRun[] =>
   sessions
     .flatMap((entry): NestedRun[] => {
       const s = (entry ?? {}) as Listed
       const id = s.sessionId
-      // The app leaves `nestedUnder` out when its window cannot say.
-      if (typeof id !== 'string' || id === '' || s.sideChat === true || (s.nestedUnder ?? s.startedBy) !== me) return []
+      // The app gives neither the parent nor the state when its window cannot say: a state with no parent is the top level.
+      const parent = s.nestedUnder ?? (s.state === undefined ? s.startedBy : undefined)
+      if (typeof id !== 'string' || id === '' || s.sideChat === true || parent !== me) return []
       const state = s.state ?? (s.isRunning === true ? 'working' : undefined)
       if (state !== 'working' && state !== 'needs_input') return []
       const title = typeof s.title === 'string' && s.title !== '' ? s.title : 'Untitled session'
       return [{ id, title, isWaiting: state === 'needs_input', seenAt: held.find(h => h.id === id)?.seenAt ?? now }]
     })
-    .sort((a, b) => Number(b.isWaiting) - Number(a.isWaiting) || b.seenAt - a.seenAt)
+    .sort((a, b) => Number(b.isWaiting) - Number(a.isWaiting) || b.seenAt - a.seenAt || (a.id < b.id ? -1 : 1))
 
 /** Whether two lists show the same, so that an unchanged one is not written and nothing redraws. */
 export const sameNested = (a: readonly NestedRun[], b: readonly NestedRun[]): boolean =>

@@ -39,7 +39,7 @@ Run panels A, B, C (first pass, then four more)
 - The app gives each session's process its own id in `CLAUDE_CODE_HOST_SESSION_ID`. Without it, Emberline never asks.
 - It asks every 30 seconds, or every 10 while a nested session shows. So a row can come up to 30 seconds late.
 - A failed or late answer changes nothing, and the next one is tried in its turn. After 60 seconds without a good answer the rows go. PROPOSED.
-- A session counts when its `nestedUnder`, or its `startedBy` where that is missing, is this session's id.
+- A session counts when its `nestedUnder` is this session's id. Where the app gives neither that nor a state, its window cannot say, and `startedBy` stands in; a state with no `nestedUnder` is a session moved to the top level, which does not count.
 - `needs_input` waits; `working` works; where the app gives no state, `isRunning` stands in.
 
 ## Risk
