@@ -36,7 +36,10 @@ export type ToolRun = { id: number; name: string; startedAt: number }
 export type BackgroundRun = { id: string; label: string; kind: string; seenAt: number }
 
 /** A nested session that works, or waits for the person, and when the band first saw it so. */
-export type NestedRun = { id: string; title: string; isWaiting: boolean; seenAt: number }
+export type NestedRun = { id: string; title: string; isWaiting: boolean; seenAt: number; progress?: Progress }
+
+/** How far a nested session has got: its last tool, and while it has a task list, the steps done, all of them, the current one's place from 1 and its short name. */
+export type Progress = { tool?: string; list?: { done: number; total: number; step: number; label?: string } }
 
 /** What occupies the context, by category, against the window. */
 export type ContextMix = { rows: { name: string; tokens: number }[]; window: number }
@@ -63,6 +66,8 @@ export type AgentRun = {
   isWorkflow?: true
   /** A nested session's row, not a subagent's. */
   isSession?: true
+  /** A nested session's, as it saved it. */
+  progress?: Progress
   tokens: number
   costUsd: number | null
 }

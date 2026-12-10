@@ -66,7 +66,7 @@ Done by the main session, not a subagent: it needs a live desktop session. Nothi
   - `isNestedIn(content: readonly { type: string; text?: string }[]): boolean | null`: from a `get_session` answer. `nestedUnder` a string: true. Else a `state`: false, as it stands at the top level. Else a `parentSessionId` string with `detached` not true. Null when it is no JSON object.
   - `panelWords(n: NestedRun, now: number): string`: `working · Bash · 20s`, `4/8 Evaluation · Bash · 20s`, `needs you · 4/8 Evaluation · 20s`, each part left out where it is not there. The tool shows through `shortName`.
 
-- [ ] **Step 1: Write the failing tests.** In `tests/progress.test.ts`:
+- [x] **Step 1: Write the failing tests.** In `tests/progress.test.ts`:
   - `progress is the list's, while it shows`: 8 steps, 3 completed, the fourth in progress with label `Evaluation`, tool `Bash`: `{ tool: 'Bash', list: { done: 3, total: 8, step: 4, label: 'Evaluation' } }`.
   - `with no list, the tool alone`, and with neither, `{}`.
   - `a finished list is full, and goes when it no longer shows`: all 8 done, finished at 1_000: at 1_000 `{ list: { done: 8, total: 8, step: 8 } }`, at `1_000 + FINISH_SHOW_MS` `{}`.
@@ -78,13 +78,13 @@ Done by the main session, not a subagent: it needs a live desktop session. Nothi
 
   In `tests/nested.test.ts`: `a changed progress is a changed list` (`sameNested`), and `a row carries its session's progress` (`allRows`).
 
-- [ ] **Step 2: Run them to see them fail.** Expected: `tests/progress.test.ts` fails to load.
+- [x] **Step 2: Run them to see them fail.** Expected: `tests/progress.test.ts` fails to load.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests.** All pass; validate reads 41.
+- [x] **Step 4: Run the tests.** All pass; validate reads 41.
 
-- [ ] **Step 5: Commit** "Nested progress: what a session saves, and how it reads".
+- [x] **Step 5: Commit** "Nested progress: what a session saves, and how it reads".
 
 ---
 

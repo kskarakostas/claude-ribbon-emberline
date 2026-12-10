@@ -123,6 +123,18 @@ test('an unchanged list is told from a changed one', async () => {
   expect(sameNested(one, [nest('a', 101), nest('b', 50)])).toBe(false)
 })
 
+test('a changed progress is a changed list', async () => {
+  const at = (done: number): NestedRun[] => [{ ...nest('a', 100), progress: { list: { done, total: 8, step: 4 } } }]
+  expect(sameNested(at(3), at(3))).toBe(true)
+  expect(sameNested(at(3), at(4))).toBe(false)
+  expect(sameNested(at(3), [nest('a', 100)])).toBe(false)
+})
+
+test("a row carries its session's progress", async () => {
+  const progress = { tool: 'Bash', list: { done: 3, total: 8, step: 4 } }
+  expect(allRows([], [{ ...nest('a', 100), progress }])[0]!.progress).toEqual(progress)
+})
+
 test('what waits comes first, whoever it is', async () => {
   const crew = [agent('r1', { runAt: 10 }), agent('r2', { runAt: 400 }), agent('w', { runAt: 5, isWaiting: true }), agent('d', { status: 'done', runAt: 20, endedAt: 900 })]
   const rows = allRows(crew, [nest('sw', 300, true), nest('s', 200)])

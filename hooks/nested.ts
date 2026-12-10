@@ -1,6 +1,7 @@
 // The sessions nested under this one, as the desktop app lists them. Pure.
 
 import { rowsOf, runAtOf } from './agents'
+import { sameProgress } from './progress'
 import type { AgentRun, NestedRun } from '../types'
 
 /** What the app answers in place of an empty list. */
@@ -55,7 +56,7 @@ export const sameNested = (a: readonly NestedRun[], b: readonly NestedRun[]): bo
   a.length === b.length &&
   a.every((x, i) => {
     const y = b[i]!
-    return x.id === y.id && x.title === y.title && x.isWaiting === y.isWaiting && x.seenAt === y.seenAt
+    return x.id === y.id && x.title === y.title && x.isWaiting === y.isWaiting && x.seenAt === y.seenAt && sameProgress(x.progress, y.progress)
   })
 
 const rowOf = (n: NestedRun): AgentRun => ({
@@ -67,6 +68,7 @@ const rowOf = (n: NestedRun): AgentRun => ({
   runAt: n.seenAt,
   isSession: true,
   isWaiting: n.isWaiting,
+  ...(n.progress ? { progress: n.progress } : {}),
   tokens: 0,
   costUsd: null,
 })
