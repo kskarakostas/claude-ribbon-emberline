@@ -1112,11 +1112,10 @@ test('the running label sits beside the title, or under it on a narrow band, and
   for (let i = 0; i < 8; i++) calls.push(tool($, 'Bash'))
   await clock.advance(31_000)
 
-  // 120 cells: the label takes at most a third of them, beside the title.
+  // 120 cells: the label takes the room that a short title leaves, here enough for all eight calls.
   const wide = await band($, true, 120)
   const busy = (await wide.find({ key: 'busy' }))?.text ?? ''
-  expect(busy).toMatch(/^Bash 31s.*\+\d more$/)
-  expect(busy.length).toBeLessThanOrEqual(40)
+  expect(busy).toBe(Array(8).fill('Bash 31s').join(' · '))
   expect((await wide.find({ key: 'plan-title-row' }))?.text).toContain(busy)
   expect(await wide.find({ key: 'busy-row' })).toBeUndefined()
   expect(Math.abs(Number((await planBar(wide))?.props.width) - (120 - 2 - SLOT) * 7.85)).toBeLessThanOrEqual(1)
@@ -1130,6 +1129,65 @@ test('the running label sits beside the title, or under it on a narrow band, and
   await narrow.unmount()
   release()
   await Promise.all(calls)
+})
+
+test('what runs takes the room that the title and the time left leave, and at least a third of the band', async ($, on) => {
+  let release = () => {}
+  const hold = new Promise<void>(r => { release = r })
+  const calls: Promise<unknown>[] = []
+  const { clock } = await start($, on, { hold })
+  const texts = async () => {
+    const ui = await band($, true, 120)
+    const [title, busy, eta] = await Promise.all(['plan-title', 'busy', 'plan-eta'].map(async key => (await ui.find({ key }))?.text ?? ''))
+    await ui.unmount()
+    return { title: title!, busy: busy!, eta: eta! }
+  }
+  const step = { content: 'Run the whole suite on both of the engines', status: 'pending' }
+  await say($, { items: [ITEMS[0], step, LONG[0]].map((s, i) => ({ ...s, status: i === 0 ? 'in_progress' : 'pending' })), scope: 'first_task' })
+  await clock.advance(5 * MIN)
+  await say($, { advance: true })
+  for (let i = 0; i < 12; i++) calls.push(tool($, 'Bash'))
+  await clock.advance(31_000)
+
+  const some = await texts()
+  expect(some.title).toBe(step.content)
+  expect(some.eta).toMatch(/^~\d+m left$/)
+  expect(some.busy).toMatch(/\+\d more$/)
+  expect(some.busy.length).toBeGreaterThan(40)
+  // Two cells at the band's edges, and two between one text and the next.
+  expect(some.title.length + some.busy.length + some.eta.length).toBeLessThanOrEqual(120 - 2 - 3 * 2)
+
+  await say($, { advance: true })
+  await clock.advance(2_000)
+  const long = await texts()
+  expect(long.title).toMatch(/^Settle every open detail.*…$/)
+  expect(long.busy).toMatch(/\+\d more$/)
+  expect(long.busy.length).toBeLessThanOrEqual(40)
+  expect(long.busy.length).toBeGreaterThan(25)
+  release()
+  await Promise.all(calls)
+})
+
+test('no time left shows while neither the session nor a subagent works', async ($, on) => {
+  const { clock } = await start($, on)
+  await reply($)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await clock.advance(5 * MIN)
+  await say($, { advance: true })
+  await clock.advance(2_000)
+  const seen = async (isWorking: boolean) => {
+    const found: boolean[] = []
+    for (const mount of [band, textBand]) {
+      const ui = await mount($, isWorking)
+      found.push((await ui.find({ key: 'plan-eta' })) !== undefined || (await ui.find({ type: 'Text', text: /~\d+m left/ })) !== undefined)
+      await ui.unmount()
+    }
+    return found
+  }
+  expect(await seen(true)).toEqual([true, true])
+  expect(await seen(false)).toEqual([false, false])
+  await spawnOne($)
+  expect(await seen(false)).toEqual([true, true])
 })
 
 test('the title row holds the step, what runs and the time left', async ($, on) => {

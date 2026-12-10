@@ -1446,7 +1446,8 @@ export const register: Register = (on, options) => {
     // The list shows while it is open, between turns too, and for a while after it finishes.
     const shown = steps && isShown(steps, now) ? steps : null
     const step = shown ? currentOf(shown) : undefined
-    const eta = shown ? etaMs(shown, now) : null
+    // Nothing is at work on the list while the session only waits, so the estimate would count down to nothing.
+    const eta = shown && !isIdle ? etaMs(shown, now) : null
     const etaText = eta ? `~${fmtSpan(eta)} left` : ''
     // The bar's track in px: the band less its padding and the percentage's slot. The slot is fixed, and the
     // estimate and the running label sit on the row below, so the width depends on the band alone and
@@ -1458,11 +1459,14 @@ export const register: Register = (on, options) => {
     // A row per subagent and nested session, on a wide desktop band; the running label then leaves the subagents' count out.
     const agentRuns = e.surface === 'desktop' && Svg && kindOf(columns) === 'wide' ? allRows(crew, inner) : []
     const labelOf = (max: number) => runningLabel(toolRuns, agentRuns.length > 0 ? [] : crew, bgRuns, now, max)
-    // One line: alone the label spans the band; beside a plan step it takes at most a third, and in the
-    // text row leaves the step its 12 cells. Short of 12 itself it moves to its own row under the step.
+    const title = step ? step.content : shown ? `All ${shown.steps.length} step${shown.steps.length === 1 ? '' : 's'} done` : ''
+    // One line: alone the label spans the band; under the bar it takes what the title and the estimate leave,
+    // and at least a third of the band; in the text row at most a third, and leaves the step its 12 cells.
+    // Short of 12 itself, or of 36 for the band, it moves to its own row under the step.
     const third = Math.floor(columns / 3)
-    const beside = isDrawn ? third : Math.min(third, columns - STEP_CELLS - SEP_CELLS - 12)
-    const stacks = shown !== null && beside < 12
+    const besideTitle = columns - 2 - 2 * TITLE_GAP - title.length - (etaText ? etaText.length + TITLE_GAP : 0)
+    const beside = isDrawn ? Math.max(third, besideTitle) : Math.min(third, columns - STEP_CELLS - SEP_CELLS - 12)
+    const stacks = shown !== null && Math.min(third, beside) < 12
     const busy = labelOf(shown && !stacks ? beside : columns - 2)
     const busyBeside = busy !== null && !stacks
     const busyPart = busy ? <Text key="busy" color={MUTED}>{busy}</Text> : null
@@ -1470,7 +1474,6 @@ export const register: Register = (on, options) => {
     if (shown) {
       const done = doneOf(shown)
       const total = shown.steps.length
-      const allDone = `All ${total} step${total === 1 ? '' : 's'} done`
       let parts
       let titleRow = null
       if (isDrawn && Svg) {
@@ -1488,7 +1491,7 @@ export const register: Register = (on, options) => {
         // Its parts sit in keyed Boxes, since a Text carries no key.
         titleRow = (
           <Box key="plan-title-row" flexDirection="row" paddingX={1} columnGap={TITLE_GAP}>
-            <Box key="plan-title"><Text color={TEXT} maxLines={1}>{clip(step ? step.content : allDone, Math.max(12, titleCells))}</Text></Box>
+            <Box key="plan-title"><Text color={TEXT} maxLines={1}>{clip(title, Math.max(12, titleCells))}</Text></Box>
             {busyBeside ? <Box key="busy" flexShrink={0}>{busyPart}</Box> : null}
             <Box flexGrow={1} />
             {etaText ? <Box key="plan-eta" flexShrink={0}><Text color={MUTED}>{etaText}</Text></Box> : null}
@@ -1505,7 +1508,7 @@ export const register: Register = (on, options) => {
       } else {
         // The same total as the bar's pill: a finished list always has finishedAt; one stored by v1.8.7 has no startedAt.
         const spent = (shown.finishedAt ?? shown.stepStartedAt) - (shown.startedAt ?? shown.stepStartedAt)
-        parts = [<Text key="plan-done" color={USAGE_SCALE.green}>{`✓ ${allDone} in ${fmtSpan(spent)}`}</Text>]
+        parts = [<Text key="plan-done" color={USAGE_SCALE.green}>{`✓ ${title} in ${fmtSpan(spent)}`}</Text>]
       }
       planRow = (
         <Box key="plan" flexDirection="row" paddingX={1} alignItems="center">
