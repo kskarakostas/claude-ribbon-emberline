@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { addUsage, costOf, ordered } from './agents'
+import { addUsage, costOf, endRun, ordered, startRun } from './agents'
 import { applyPlan, currentOf, doneOf, doneShare, etaMs, FINISH_SHOW_MS, isShown, SLIDE_SHOW_MS, slideFrom, wrapUpPlan } from './plan'
 import { MIN_BAR_PX, MIN_SEG_PX, planBarSvg, segPx } from './plan-art'
 import { LABEL_SYSTEM, parseLabels, unlabelled, withLabels } from './labels'
@@ -10,7 +10,7 @@ import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, st
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
 import { elapsedShare, noteReading, runOutAt } from './pace'
 import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshParkArgs, handoffArgs, ledgerOutcome, missingField, notePayload, parkPayload, parseWhen, statusLine, toCrView } from './cr'
-import type { AgentRun, AgentStatus, BackgroundRun, CacheFacts, ContextMix, CrFields, CrForm, CrMode, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
+import type { AgentRun, BackgroundRun, CacheFacts, ContextMix, CrFields, CrForm, CrMode, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
 import {
   ACCENT, EMPTY, ERROR, HUE, INK, MUTED, ROBO_SIZE, TEXT, ticksSvg, tok, TTL_MS, WARN, WORD,
   cardSvg, chipSvg, familyOf, FLAME_H, FLAME_W, flameSvg, fmtClock, fmtIdle, fmtWhen, pricesSvg, HIT_LOW_AT, HITS_MAX, kindOf, nextCost, roboSvg, usageColour, USAGE_SCALE, usd,
@@ -962,13 +962,7 @@ export const register: Register = (on, options) => {
     try {
       const at = await $.clock.now()
       const id = started.agentId ?? e.tool_use_id
-      await update($, agents, list => {
-        const old = list.find(a => a.id === id) // a resumed agent keeps its totals
-        const run: AgentRun = old
-          ? { ...old, model: started.model, status: 'running', endedAt: undefined }
-          : { id, description: e.description, model: started.model, status: 'running', startedAt: at, tokens: 0, costUsd: 0 }
-        return [...list.filter(a => a.id !== id), run].slice(-100)
-      })
+      await update($, agents, list => startRun(list, { id, description: e.description, model: started.model }, at))
     } catch {
       // The panel misses one row; the spawn stands.
     }
@@ -1100,8 +1094,8 @@ export const register: Register = (on, options) => {
     const r = await next(e)
     if (e.agentId) {
       const at = await $.clock.now()
-      const status: AgentStatus = e.reason === 'answer' ? 'done' : 'failed'
-      await update($, agents, list => list.map(a => (a.id === e.agentId ? { ...a, status, endedAt: at } : a)))
+      const id = e.agentId
+      await update($, agents, list => endRun(list, id, e.reason, at))
       return r
     }
     void refreshCr($, crState).catch(() => null)
@@ -1133,7 +1127,7 @@ export const register: Register = (on, options) => {
         {list.length > 0 ? <Text key="ag-head" dimColor bold>{`Subagents · ${list.length}`}</Text> : null}
         {list.map(a => (
           <Box key={a.id} flexDirection="row">
-            <Text color={a.status === 'failed' ? ERROR : a.status === 'done' ? MUTED : ACCENT}>
+            <Text color={a.status === 'failed' ? ERROR : a.status === 'running' ? ACCENT : MUTED}>
               {a.status === 'running' ? '▸' : a.status === 'done' ? '✔' : '✗'}{' '}
             </Text>
             <Text>{clip(a.description, width)} </Text>

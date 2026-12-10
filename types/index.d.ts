@@ -38,16 +38,24 @@ export type BackgroundRun = { id: string; label: string; kind: string; seenAt: n
 /** What occupies the context, by category, against the window. */
 export type ContextMix = { rows: { name: string; tokens: number }[]; window: number }
 
-export type AgentStatus = 'running' | 'done' | 'failed'
+export type AgentStatus = 'running' | 'done' | 'failed' | 'stopped'
 
-/** One subagent of this session; `costUsd` is null when its model has no list price here. */
+/**
+ * One subagent of this session; `costUsd` is null when its model has no list price here.
+ * `startedAt` is the first start, kept across resumes; `runAt` is when the current run began.
+ */
 export type AgentRun = {
   id: string
   description: string
   model: string
   status: AgentStatus
   startedAt: number
+  runAt?: number
   endedAt?: number
+  /** The tool it is calling now. */
+  tool?: string
+  /** It waits for an approval. */
+  isWaiting?: boolean
   tokens: number
   costUsd: number | null
 }

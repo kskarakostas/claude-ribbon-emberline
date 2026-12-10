@@ -1,6 +1,6 @@
 // Subagent bookkeeping for the panel. Pure.
 
-import type { AgentRun } from '../types'
+import type { AgentRun, AgentStatus } from '../types'
 import { ratesOf } from './prices'
 
 type Usage = {
@@ -46,3 +46,78 @@ export const ordered = (list: readonly AgentRun[]): AgentRun[] =>
       (a.status === 'running' ? 0 : NOT_RUNNING) - (b.status === 'running' ? 0 : NOT_RUNNING) ||
       b.startedAt - a.startedAt,
   )
+
+/** When the current run began; a list stored by an older version has no `runAt`. */
+const runAtOf = (a: AgentRun): number => a.runAt ?? a.startedAt
+
+/** A subagent that ended: its status, its end, and no approval left to wait for. */
+const ended = (a: AgentRun, status: AgentStatus, now: number): AgentRun => {
+  const { isWaiting, ...rest } = a
+  return { ...rest, status, endedAt: now }
+}
+
+/** A resumed subagent: its first start, totals and description stay; nothing of its last run's end or tool does. */
+const resumed = (a: AgentRun, model: string, now: number): AgentRun => {
+  const { tool, isWaiting, endedAt, ...kept } = a
+  return { ...kept, model, status: 'running', runAt: now }
+}
+
+/** A new or resumed subagent, running from `now`. */
+export const startRun = (
+  list: readonly AgentRun[],
+  run: { id: string; description: string; model: string },
+  now: number,
+): AgentRun[] => {
+  const old = list.find(a => a.id === run.id)
+  const next: AgentRun = old
+    ? resumed(old, run.model, now)
+    : { id: run.id, description: run.description, model: run.model, status: 'running', startedAt: now, runAt: now, tokens: 0, costUsd: 0 }
+  return [...list.filter(a => a.id !== run.id), next].slice(-100)
+}
+
+const END_STATUS = { answer: 'done', aborted: 'stopped', refusal: 'failed', error: 'failed' } as const
+
+/** How a turn ended names how its subagent did: an interruption is a stop, not a failure. */
+export const endRun = (
+  list: readonly AgentRun[],
+  id: string,
+  reason: keyof typeof END_STATUS,
+  now: number,
+): AgentRun[] => list.map(a => (a.id === id ? ended(a, END_STATUS[reason], now) : a))
+
+const LIVE = new Set(['pending', 'running', 'waiting'])
+/** A run younger than this is left as it is. */
+const SETTLE_MS = 30_000
+
+/** Ends each running subagent that the engine's own list no longer holds as live. */
+export const reconcile = (
+  list: readonly AgentRun[],
+  live: readonly { id: string; status: string }[],
+  now: number,
+): AgentRun[] => {
+  const statusOf = new Map(live.map(l => [l.id, l.status]))
+  return list.map(a => {
+    if (a.status !== 'running' || now - runAtOf(a) < SETTLE_MS) return a
+    const s = statusOf.get(a.id)
+    if (s !== undefined && LIVE.has(s)) return a
+    return ended(a, s === 'failed' ? 'failed' : s === 'killed' ? 'stopped' : 'done', now)
+  })
+}
+
+const ROW_RANK: Record<AgentStatus, number> = { running: 1, failed: 2, stopped: 3, done: 4 }
+const WAITING_RANK = 0
+
+/**
+ * What the rows show: the running ones, then those that ended while one that began before
+ * them still runs. Waiting, running, failed, stopped, done; newest run first within each.
+ * Empty when none runs.
+ */
+export const rowsOf = (list: readonly AgentRun[]): AgentRun[] => {
+  const running = list.filter(a => a.status === 'running')
+  if (running.length === 0) return []
+  const earliest = Math.min(...running.map(runAtOf))
+  const rank = (a: AgentRun) => (a.status === 'running' && a.isWaiting ? WAITING_RANK : ROW_RANK[a.status])
+  return list
+    .filter(a => a.status === 'running' || (a.endedAt !== undefined && earliest < a.endedAt))
+    .sort((a, b) => rank(a) - rank(b) || runAtOf(b) - runAtOf(a))
+}

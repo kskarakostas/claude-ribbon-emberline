@@ -48,7 +48,7 @@
   - `reconcile(list: readonly AgentRun[], live: readonly { id: string; status: string }[], now: number): AgentRun[]`: each running one whose run began at least 30 s ago and that `live` does not hold as `pending`, `running` or `waiting` ends: `failed` if `live` says so, `stopped` if `killed`, else `done`.
   - `rowsOf(list: readonly AgentRun[]): AgentRun[]`: what the rows show, in order; empty when none runs.
 
-- [ ] **Step 1: Write the failing tests** in `tests/agents.test.ts`:
+- [x] **Step 1: Write the failing tests** in `tests/agents.test.ts`:
   - `rows: the running ones, in order`: waiting, running, failed, stopped, done; newest `runAt` first within each.
   - `rows: a finished one stays while one that began before it ended still runs`: A begins at 10 and runs, B began at 20 and ended at 30: both show. With A begun at 40: only A.
   - `rows: none when none runs`.
@@ -58,13 +58,13 @@
   - `reconcile ends what the engine no longer runs`: missing or `completed` or `idle` gives `done`; `failed` gives `failed`; `killed` gives `stopped`; `waiting` stays running; one begun under 30 s ago stays running; an already ended one is unchanged.
   - Band level: `an interrupted subagent shows as stopped`: `turn.complete` with reason `aborted` gives the panel a `✗` in `MUTED`.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.** Read `runAt ?? startedAt` everywhere the rows need a start.
+- [x] **Step 3: Implement.** Read `runAt ?? startedAt` everywhere the rows need a start.
 
-- [ ] **Step 4: Run the tests.** All pass, `a resumed agent keeps its tokens and start time` among them.
+- [x] **Step 4: Run the tests.** All pass, `a resumed agent keeps its tokens and start time` among them.
 
-- [ ] **Step 5: Commit** "Subagents: which ones a row would show, and how each run ended".
+- [x] **Step 5: Commit** "Subagents: which ones a row would show, and how each run ended".
 
 ---
 
