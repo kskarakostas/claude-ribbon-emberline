@@ -1,4 +1,4 @@
-// One row per running subagent, drawn as one image: a dot, what it is for, its model, the tool
+// One row per running subagent or nested session, drawn as one image: a dot, what it is for, its model, the tool
 // it uses or how it ended, and its time. Pure: returns an SVG string the band hands to Svg. The
 // source depends only on the rows, the width and the time it is given.
 
@@ -48,9 +48,15 @@ export const modelName = (id: string): string => {
 
 const ENDED_WORD = { failed: 'Failed', stopped: 'Stopped', done: 'Done' } as const
 
-/** What stands where the tool does: the tool it uses, `Starting` before the first, or how it ended. A run that ended is read by that, even if it still waits. */
-export const stateWord = (run: AgentRun): string =>
-  run.status !== 'running' ? ENDED_WORD[run.status] : run.isWaiting ? 'Needs approval' : (run.tool && shortName(run.tool)) || 'Starting'
+/**
+ * What stands where the tool does: the tool it uses, `Starting` before the first, or how it ended. A run that ended is read
+ * by that, even if it still waits. Of a nested session only whether it works or waits is known.
+ */
+export const stateWord = (run: AgentRun): string => {
+  if (run.status !== 'running') return ENDED_WORD[run.status]
+  if (run.isSession) return run.isWaiting ? 'Needs you' : 'Working'
+  return run.isWaiting ? 'Needs approval' : (run.tool && shortName(run.tool)) || 'Starting'
+}
 
 const COLOUR: Record<AgentStatus, string> = { running: ACCENT, failed: ERROR, stopped: MUTED, done: USAGE_SCALE.green }
 const colourOf = (run: AgentRun): string => (run.status === 'running' && run.isWaiting ? WARN : COLOUR[run.status])
@@ -137,6 +143,7 @@ export const agentRowsSvg = (rows: readonly AgentRun[], widthPx: number, now: nu
       : '')
 
   const said = shown.map(r => [descOf(r), modelOf(r), stateWord(r), timeOf(r, now)].filter(Boolean).join(', '))
-  const alt = `Subagents: ${(hidden.length > 0 ? [...said, restOf(hidden)] : said).join('; ')}`
+  const what = rows.some(r => r.isSession) ? 'Running' : 'Subagents'
+  const alt = `${what}: ${(hidden.length > 0 ? [...said, restOf(hidden)] : said).join('; ')}`
   return { source: svgDoc(widthPx, h, g, true, false), w: widthPx, h, alt }
 }

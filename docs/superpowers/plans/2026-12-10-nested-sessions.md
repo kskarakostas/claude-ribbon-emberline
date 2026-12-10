@@ -97,19 +97,19 @@ Done by the main session, not a subagent: it needs a live desktop session. Nothi
 - Consumes: `AgentRun.isSession` (Task 2).
 - Produces: `agentRowsSvg` keeps its signature. Its alt starts `Running: ` in place of `Subagents: ` when any row, hidden ones too, is a session.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `a session reads as working or needing you`: `stateWord` of a running `isSession` run gives `Working`, with `isWaiting: true` `Needs you`.
   - `a session's row names itself one`: the source holds its title, `>Session<` and `>Working<`, and the row's fill is `ACCENT`; waiting, `WARN`.
   - `a session's title is clipped and escaped`: 200 letters end in `…`; `a <b> & c` is escaped; a line break becomes a space.
   - `the alt says what runs`: a session among the rows, or only among the hidden ones, starts it `Running: `; subagents alone, `Subagents: `.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests.** All pass, the old `agents-art` ones unchanged.
+- [x] **Step 4: Run the tests.** All pass, the old `agents-art` ones unchanged.
 
-- [ ] **Step 5: Commit** "Nested sessions: their rows".
+- [x] **Step 5: Commit** "Nested sessions: their rows".
 
 ---
 

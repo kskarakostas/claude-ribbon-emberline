@@ -276,3 +276,38 @@ test('the same rows draw the same source', async () => {
   const rows = [run({ tool: 'Bash' }), run({ isWaiting: true })]
   expect(agentRowsSvg(rows, 590, 90_000).source).toBe(agentRowsSvg(rows, 590, 90_000).source)
 })
+
+const session = (over: Partial<AgentRun> = {}): AgentRun => run({ description: 'Library: fix the branch', model: 'Session', isSession: true, isWaiting: false, costUsd: null, ...over })
+
+test('a session reads as working or needing you', async () => {
+  expect(stateWord(session())).toBe('Working')
+  expect(stateWord(session({ isWaiting: true }))).toBe('Needs you')
+})
+
+test("a session's row names itself one", async () => {
+  for (const [isWaiting, word, colour] of [
+    [false, 'Working', ACCENT],
+    [true, 'Needs you', WARN],
+  ] as const) {
+    const { source } = agentRowsSvg([session({ isWaiting })], 900, 52_000)
+    expect(only(source, 'desc').text).toBe('Library: fix the branch')
+    expect(only(source, 'model').text).toBe('Session')
+    expect(only(source, 'state').text).toBe(word)
+    expect(only(source, 'time').text).toBe('52s')
+    expect(fillOf(rowParts(source)[0]!, 'rect', 'row')).toBe(colour)
+  }
+})
+
+test("a session's title is clipped and escaped", async () => {
+  const long = agentRowsSvg([session({ description: 'x'.repeat(200) })], 600, 0).source
+  expect(only(long, 'desc').text.endsWith('…')).toBe(true)
+  expect(leftEnd(long)).toBeLessThanOrEqual(timeStart(long, 600))
+  expect(only(agentRowsSvg([session({ description: 'a <b> & c\nd' })], 900, 0).source, 'desc').text).toBe('a &lt;b&gt; &amp; c d')
+})
+
+test('the alt says what runs', async () => {
+  expect(agentRowsSvg([run()], 900, 0).alt).toBe('Subagents: Review the diff, Opus 5.5, Starting, 0s')
+  expect(agentRowsSvg([session()], 900, 0).alt).toBe('Running: Library: fix the branch, Session, Working, 0s')
+  // One among the hidden rows too.
+  expect(agentRowsSvg([...many(3), session({ id: 's' })], 900, 0).alt.startsWith('Running: ')).toBe(true)
+})
