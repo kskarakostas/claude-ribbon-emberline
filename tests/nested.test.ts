@@ -1,6 +1,9 @@
-import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 
 import { rowsOf } from '../hooks/agents'
+import { WARN } from '../hooks/cache-art'
 import { allRows, nestedFrom, sameNested, sessionsIn } from '../hooks/nested'
 import type { AgentRun, NestedRun } from '../types'
 
@@ -123,4 +126,187 @@ test('a nested session shows with no subagent running', async () => {
 test("without nested sessions the rows are the subagents'", async () => {
   const crew = [agent('a', { runAt: 10 }), agent('b', { runAt: 20, isWaiting: true }), agent('c', { status: 'failed', runAt: 30, endedAt: 40 }), agent('d', { status: 'done', runAt: 20, endedAt: 40 })]
   expect(allRows(crew, [])).toEqual(rowsOf(crew))
+})
+
+type Session = ReturnType<typeof listed>
+const said = (body: string, isError = false) => ({ value: { content: text(body), isError } })
+/** The app's answer: the sessions under `local_p`, this one. */
+const lists = (...sessions: Session[]) => said(JSON.stringify(sessions))
+const under = (id: string, o: Record<string, unknown> = {}) => listed(id, { nestedUnder: 'local_p', startedBy: 'local_p', ...o })
+const NONE = said('No other sessions found.')
+const HOST = { HOME: '/home/k', CLAUDE_CODE_HOST_SESSION_ID: 'local_p' }
+const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 8, bodyColumns: 100, scroll: { offset: 0, bodyRows: 8 }, view: {} } as const
+const PANE = { title: 'Running', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} } as const
+
+/** A session in the app, whose list answers as `app.answer` does at the time; with every call made and every write of what shows. */
+const start = async ($: Engine, on: On, answer: () => unknown, vars: Record<string, string> = HOST) => {
+  const app = { answer, calls: [] as unknown[], writes: 0, uses: [] as object[] }
+  mock.store(on)
+  mock.env(on, vars)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  on('mcp.call', async (_, e) => {
+    app.calls.push({ server: e.server, tool: e.tool, args: e.args })
+    return (await app.answer()) as never
+  })
+  on('state.set', (_, e, next) => {
+    if (e.plugin === 'emberline' && e.key === 'nested') app.writes++
+    return next(e)
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: { command: 'agents-panel' } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
+  on('turn.step', async function* () {
+    return {
+      turnId: 't',
+      index: 0,
+      answer: '',
+      toolUses: app.uses,
+      stopReason: 'tool_use',
+      usage: { model: MODEL, input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    } as never
+  })
+  await $.session.start({ surface: 'desktop', isInteractive: true, cwd: '/work' })
+  await clock.settle()
+  /** Ten seconds at a time, as the polls come. */
+  const pass = async (seconds: number) => {
+    for (let t = 0; t < seconds; t += 10) {
+      await clock.advance(10_000)
+      await clock.settle()
+    }
+  }
+  return { clock, app, pass }
+}
+const look = async ($: Engine) => {
+  const ui = await $.ui.mount({ plugin: 'emberline', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  const button = await ui.find({ key: 'agents-toggle' })
+  const rows = (await ui.find({ key: 'agent-rows' }))?.children[0] as { props: Record<string, unknown> } | undefined
+  const sources = (await ui.findAll({ type: 'Svg' })).map(x => String(x.props.source))
+  await ui.unmount()
+  return { act: button?.text, isDim: button?.props.dimColor === true, rows: rows && String(rows.props.alt), sources }
+}
+const panel = async ($: Engine) => {
+  const ui = await $.ui.mount({ plugin: 'emberline', surface: 'desktop', component: 'Pane', requestId: 'emberline-agents', props: PANE })
+  const texts = (await ui.findAll({ type: 'Text' })).map(x => x.text)
+  await ui.unmount()
+  return texts
+}
+
+test('a nested session shows on the ribbon', async ($, on) => {
+  const { pass } = await start($, on, () => lists(under('a')))
+  await pass(10)
+  const seen = await look($)
+  expect(seen.act).toBe('Act 0·0·1')
+  expect(seen.isDim).toBe(false)
+  expect(seen.rows).toBe('Running: Session a, Session, Working, 10s')
+})
+
+test("the call asks for this session's family only", async ($, on) => {
+  const { app } = await start($, on, () => NONE)
+  expect(app.calls).toEqual([{ server: 'ccd_session_mgmt', tool: 'list_sessions', args: { linked: true, limit: 100 } }])
+})
+
+test('no nested session, no third number', async ($, on) => {
+  const { pass } = await start($, on, () => NONE)
+  await pass(40)
+  const seen = await look($)
+  expect(seen.act).toBe('Act 0·0')
+  expect(seen.isDim).toBe(true)
+  expect(seen.rows).toBeUndefined()
+})
+
+test('outside the app it never asks', async ($, on) => {
+  const { app, pass } = await start($, on, () => lists(under('a')), { HOME: '/home/k' })
+  await pass(300)
+  expect(app.calls.length).toBe(0)
+})
+
+test('it asks every 30 seconds with none to show', async ($, on) => {
+  const { app, pass } = await start($, on, () => NONE)
+  await pass(60)
+  expect(app.calls.length).toBe(3)
+})
+
+test('it asks every 10 seconds while one shows', async ($, on) => {
+  const { app, pass } = await start($, on, () => lists(under('a')))
+  await pass(60)
+  expect(app.calls.length).toBe(7)
+})
+
+test('it goes when the session finishes', async ($, on) => {
+  const { app, pass } = await start($, on, () => lists(under('a')))
+  expect((await look($)).act).toBe('Act 0·0·1')
+  app.answer = () => lists(under('a', { state: 'idle' }))
+  await pass(10)
+  const seen = await look($)
+  expect(seen.act).toBe('Act 0·0')
+  expect(seen.rows).toBeUndefined()
+})
+
+for (const [how, answer] of [
+  ['a rejection', () => { throw new Error('gone') }],
+  ['an error', () => said('[]', true)],
+  ['a text that is no list', () => said('oops')],
+  ['no answer', () => new Promise(() => {})],
+] as const) {
+  test(`${how} keeps the rows, and a minute of it drops them`, async ($, on) => {
+    const { app, pass } = await start($, on, () => lists(under('a')))
+    app.answer = answer
+    await pass(30)
+    expect((await look($)).act).toBe('Act 0·0·1')
+    await pass(40)
+    expect((await look($)).act).toBe('Act 0·0')
+  })
+}
+
+test('a late answer is ignored', async ($, on) => {
+  let release: (v: unknown) => void = () => {}
+  const { clock } = await start($, on, () => new Promise(r => { release = r }))
+  await clock.advance(5_000)
+  release(lists(under('a')))
+  await clock.settle()
+  expect((await look($)).act).toBe('Act 0·0')
+})
+
+test('a hung app holds up nothing', async ($, on) => {
+  const { app, pass } = await start($, on, () => new Promise(() => {}))
+  expect((await look($)).act).toBe('Act 0·0')
+  await pass(30)
+  expect(app.calls.length).toBe(2)
+})
+
+test('one that waits turns the bar amber', async ($, on) => {
+  const { app, pass } = await start($, on, () => lists(under('a')))
+  const items = [{ content: 'One', status: 'in_progress' }, { content: 'Two', status: 'pending' }]
+  app.uses = [{ name: 'mcp__ccd_turn__update_plan', input: { items, scope: 'first_task' } }]
+  const stream = ($.turn.step as (e: unknown) => AsyncIterable<unknown>)({ turnId: 't', index: 0, model: MODEL, messageCount: 1 })
+  for await (const _ of stream) void _
+  const working = await look($)
+  expect(working.sources.some(x => x.includes('>? 1/2'))).toBe(false)
+  expect(working.sources.some(x => x.includes('>1/2'))).toBe(true)
+  app.answer = () => lists(under('a', { state: 'needs_input' }))
+  await pass(10)
+  const waiting = await look($)
+  expect(waiting.sources.some(x => x.includes('>? 1/2') && x.includes(WARN))).toBe(true)
+  expect(waiting.rows).toContain('Needs you')
+})
+
+test('the panel lists them', async ($, on) => {
+  const { app, pass } = await start($, on, () => lists(under('a'), under('b', { state: 'needs_input' })))
+  await pass(20)
+  const texts = await panel($)
+  expect(texts).toContain('Nested sessions · 2')
+  expect(texts.filter(t => /^Session [ab] $/.test(t))).toEqual(['Session b ', 'Session a '])
+  expect(texts).toContain('needs you · 20s')
+  expect(texts).toContain('working · 20s')
+
+  app.answer = () => NONE
+  await pass(10)
+  expect((await panel($)).join()).toBe('No subagents, nested sessions or background tasks yet.')
+})
+
+test('an unchanged answer writes nothing', async ($, on) => {
+  const { app, pass } = await start($, on, () => lists(under('a')))
+  await pass(30)
+  expect(app.calls.length).toBe(4)
+  expect(app.writes).toBe(1)
 })

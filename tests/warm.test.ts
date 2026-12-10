@@ -240,6 +240,21 @@ test('a ping that never answers stops keep-warm and frees the next ping', async 
   expect(r.text).toContain('Ping read')
 })
 
+test("an app that never says which sessions are nested does not hold up a ping", async ($, on) => {
+  let calls = 0
+  mock.env(on, { CLAUDE_CODE_HOST_SESSION_ID: 'local_p' })
+  on('mcp.call', () => {
+    calls++
+    return new Promise(() => {}) as never
+  })
+  const { clock, asked } = await start($, on)
+  await reply($)
+  await command($, '2h')
+  await clock.advance(50 * MIN)
+  expect(calls).toBeGreaterThan(1)
+  expect(asked.length).toBe(1)
+})
+
 test('a reply during a ping keeps its own, later cache time', async ($, on) => {
   let release: () => void = () => {}
   const gate = new Promise<void>(r => (release = r))

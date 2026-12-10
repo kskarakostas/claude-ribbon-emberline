@@ -130,7 +130,7 @@ How it behaves:
 - A good answer (not `isError`, and `sessionsIn` not null) writes `nested` only when `sameNested` says it changed. Any other leaves it, and clears it once the last good answer is `NESTED_LOST_MS` old.
 - Render: `agentRuns` is `allRows(crew, nested)` under today's conditions; `isActive` and the Act button's dimming count nested sessions too; `isAsking` is also true when one waits.
 
-- [ ] **Step 1: Write the failing tests** in `tests/nested.test.ts`, with `on('mcp.call', ...)` counting calls and `mock.env(on, { HOME: '/home/k', CLAUDE_CODE_HOST_SESSION_ID: 'local_p' })`. Start from the `start` helper of `tests/agents.test.ts`.
+- [x] **Step 1: Write the failing tests** in `tests/nested.test.ts`, with `on('mcp.call', ...)` counting calls and `mock.env(on, { HOME: '/home/k', CLAUDE_CODE_HOST_SESSION_ID: 'local_p' })`. Start from the `start` helper of `tests/agents.test.ts`.
   - `a nested session shows on the ribbon`: one working. The button reads `Act 0·0·1` and is not dimmed, and the band has a Svg whose alt holds its title and `Working`.
   - `the call asks for this session's family only`: server, tool and args are exactly those of the Global Constraints.
   - `no nested session, no third number`: the button reads `Act 0·0`, dimmed, and there is no `agent-rows` Box.
@@ -144,13 +144,13 @@ How it behaves:
   - `the panel lists them`: `Nested sessions`, the title, and `needs you` for one that waits; with none, no such heading.
   - `an unchanged answer writes nothing`: over three polls of the same list, the atom is written once.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.** The panel's section goes between `Subagents` and `Background tasks`, its lines in their form: mark `▸` (`WARN` when it waits, else `ACCENT`), title, then `working` or `needs you` and the time. The empty text becomes `No subagents, nested sessions or background tasks yet.`; the command's description, `Show or hide the Running panel: subagents, nested sessions and background tasks`.
+- [x] **Step 3: Implement.** The panel's section goes between `Subagents` and `Background tasks`, its lines in their form: mark `▸` (`WARN` when it waits, else `ACCENT`), title, then `working` or `needs you` and the time. The empty text becomes `No subagents, nested sessions or background tasks yet.`; the command's description, `Show or hide the Running panel: subagents, nested sessions and background tasks`.
 
-- [ ] **Step 4: Run the tests** on both engines: `claude plugin test .`, then the same with `/home/kara/.config/Claude/claude-code/2.1.335/e72c0f72b1e3/claude`. All pass on each; validate reads 41.
+- [x] **Step 4: Run the tests** on both engines: `claude plugin test .`, then the same with `/home/kara/.config/Claude/claude-code/2.1.335/e72c0f72b1e3/claude`. All pass on each; validate reads 41.
 
-- [ ] **Step 5: Commit** "Nested sessions on the ribbon, its Act button and its panel".
+- [x] **Step 5: Commit** "Nested sessions on the ribbon, its Act button and its panel".
 
 ---
 

@@ -160,7 +160,7 @@ test('/clear empties the Running panel and sets its button back to 0: a new conv
   expect((await band.find({ key: 'agents-toggle' }))?.text).toBe('Act 0·0')
   await band.unmount()
   const ui = await pane($)
-  expect(await ui.find({ text: /No subagents or background tasks yet/ })).toBeDefined()
+  expect(await ui.find({ text: /No subagents, nested sessions or background tasks yet/ })).toBeDefined()
   await ui.unmount()
 })
 

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, TurnCompleteReason } from 'claude-code'
 
-import { addUsage, costOf, endRun, ordered, reconcile, rowsOf, runAtOf, startRun } from './agents'
+import { addUsage, costOf, endRun, ordered, reconcile, runAtOf, startRun } from './agents'
 import { agentRowsSvg } from './agents-art'
 import { applyPlan, currentOf, doneOf, doneShare, etaMs, FINISH_SHOW_MS, isShown, SLIDE_SHOW_MS, slideFrom, wrapUpPlan } from './plan'
 import { MIN_BAR_PX, MIN_SEG_PX, planBarSvg, segPx } from './plan-art'
@@ -13,7 +13,8 @@ import { elapsedShare, noteReading, runOutAt } from './pace'
 import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshParkArgs, handoffArgs, ledgerOutcome, missingField, notePayload, parkPayload, parseWhen, statusLine, toCrView } from './cr'
 import { newFlights } from './flights'
 import type { Flights } from './flights'
-import type { AgentRun, BackgroundRun, CacheFacts, ContextMix, CrFields, CrForm, CrMode, CrView, Fold, Ledger, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
+import { allRows, nestedFrom, sameNested, sessionsIn } from './nested'
+import type { AgentRun, BackgroundRun, CacheFacts, ContextMix, CrFields, CrForm, CrMode, CrView, Fold, Ledger, NestedRun, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
 import {
   ACCENT, EMPTY, ERROR, HUE, INK, MUTED, ROBO_SIZE, TEXT, ticksSvg, tok, TTL_MS, WARN, WORD,
   cardSvg, chipSvg, familyOf, FLAME_H, FLAME_W, flameSvg, fmtClock, fmtIdle, fmtWhen, pricesSvg, HIT_LOW_AT, HITS_MAX, kindOf, nextCost, roboSvg, usageColour, USAGE_SCALE, usd,
@@ -48,6 +49,8 @@ const plan = atom({ plugin: 'emberline', key: 'plan' } as const, null as Plan | 
 const agents = atom({ plugin: 'emberline', key: 'agents' } as const, [] as AgentRun[])
 const tools = atom({ plugin: 'emberline', key: 'tools' } as const, [] as ToolRun[])
 const background = atom({ plugin: 'emberline', key: 'background' } as const, [] as BackgroundRun[])
+/** The sessions nested under this one that work or wait for the person, as the desktop app last answered. */
+const nested = atom({ plugin: 'emberline', key: 'nested' } as const, [] as NestedRun[])
 const mix = atom({ plugin: 'emberline', key: 'mix' } as const, null as ContextMix | null)
 /** The `lastAt` the expiry warning last fired for, so each cache cycle warns once. */
 const warnedFor = atom({ plugin: 'emberline', key: 'warnedFor' } as const, 0)
@@ -773,6 +776,42 @@ const noteFlight = ($: EngineInterface, flights: Flights, agentId: string | unde
   }
 }
 
+/** How often a tick looks at the nested sessions: each time while one shows, else once in `NESTED_IDLE_MS`. */
+const NESTED_TICK_MS = 10_000
+const NESTED_IDLE_MS = 30_000
+/** Without a good answer this long, what shows may no longer be so, and goes. PROPOSED. */
+const NESTED_LOST_MS = 60_000
+
+/** The app's id for this session, and when it was last asked and last answered well. One per `register`, lost on reload. */
+type NestedPoll = { readonly me: string; triedAt: number; goodAt: number }
+
+/** Asks the app which sessions nested under this one work or wait. It goes to no model and asks for no approval. Never throws. */
+const pollNested = async ($: EngineInterface, poll: NestedPoll): Promise<void> => {
+  try {
+    poll.triedAt = await $.clock.now()
+    const answer = await inTime($, $.mcp.call('ccd_session_mgmt', 'list_sessions', { linked: true, limit: 100 }))
+    const sessions = answer && !answer.isError ? sessionsIn(answer.content) : null
+    const now = await $.clock.now()
+    if (sessions) poll.goodAt = now
+    else if (now - poll.goodAt < NESTED_LOST_MS) return
+    const held = await read($, nested)
+    const put = nestedFrom(sessions ?? [], poll.me, held, now)
+    if (!sameNested(held, put)) await update($, nested, () => put)
+  } catch {
+    // The next tick tries again.
+  }
+}
+
+/** Polls when one shows, or when the last poll is long enough ago. Never throws. */
+const tickNested = async ($: EngineInterface, poll: NestedPoll): Promise<void> => {
+  try {
+    const isDue = (await $.clock.now()) - poll.triedAt >= NESTED_IDLE_MS
+    if (isDue || (await read($, nested)).length > 0) await pollNested($, poll)
+  } catch {
+    // The next tick tries again.
+  }
+}
+
 /** Whether the engine holds a subagent as waiting on work of its own. False when its list fails or is late. */
 const waitsOnWork = async ($: EngineInterface, id: string): Promise<boolean> => {
   const live = await inTime($, $.agent.list())
@@ -959,7 +998,7 @@ export const register: Register = (on, options) => {
       }
     })
     await pull($).catch(() => null)
-    await $.command.register({ name: 'agents-panel', description: 'Show or hide the Running panel: subagents and background tasks' }).catch(() => null)
+    await $.command.register({ name: 'agents-panel', description: 'Show or hide the Running panel: subagents, nested sessions and background tasks' }).catch(() => null)
     await $.command.register({ name: 'keep-warm', description: 'Keep this idle session\'s cache warm: 1h to 12h, until HH:MM, off, ping, or status' }).catch(() => null)
     // Not awaited: a file hook that stalls must not hold up the session's start. Without it the card shows no version.
     void noteVersion($).catch(() => null)
@@ -968,6 +1007,14 @@ export const register: Register = (on, options) => {
     // Not awaited either: the ledger takes about half a second. Then every 5 minutes, as the Control Room pane reads.
     void refreshCr($, crState).catch(() => null)
     $.clock.every(CR_REFRESH_MS, () => refreshCr($, crState).catch(() => null))
+    // Only the desktop app gives a session this id, and only it knows of nested ones. Not awaited: it may be slow to answer.
+    const me = await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => undefined)
+    if (me) {
+      const now = await $.clock.now()
+      const poll: NestedPoll = { me, triedAt: now, goodAt: now }
+      void pollNested($, poll)
+      $.clock.every(NESTED_TICK_MS, () => tickNested($, poll))
+    }
     return next(e)
   })
 
@@ -1230,8 +1277,9 @@ export const register: Register = (on, options) => {
     const { Box, Text } = $.ui.resolve(e)
     const list = ordered(await read($, agents))
     const bg = [...(await read($, background))].sort((a, b) => a.seenAt - b.seenAt)
+    const inner = await read($, nested)
     const now = await $.clock.now()
-    if (list.length === 0 && bg.length === 0) return <Text dimColor>No subagents or background tasks yet.</Text>
+    if (list.length === 0 && inner.length === 0 && bg.length === 0) return <Text dimColor>No subagents, nested sessions or background tasks yet.</Text>
 
     const width = Math.max(20, (e.props.bodyColumns ?? 60) - 34)
     return (
@@ -1247,6 +1295,14 @@ export const register: Register = (on, options) => {
               {a.model.replace('claude-', '')} · {fmtSpan((a.endedAt ?? now) - a.startedAt)} · {Math.round(a.tokens / 1000)}k
               {a.costUsd === null ? '' : ` · ≈${usd(a.costUsd)}`}
             </Text>
+          </Box>
+        ))}
+        {inner.length > 0 ? <Text key="ns-head" dimColor bold>{`Nested sessions · ${inner.length}`}</Text> : null}
+        {inner.map(n => (
+          <Box key={`ns-${n.id}`} flexDirection="row">
+            <Text color={n.isWaiting ? WARN : ACCENT}>▸ </Text>
+            <Text>{clip(n.title, width)} </Text>
+            <Text dimColor>{`${n.isWaiting ? 'needs you' : 'working'} · ${fmtSpan(now - n.seenAt)}`}</Text>
           </Box>
         ))}
         {bg.length > 0 ? <Text key="bg-head" dimColor bold>{`Background tasks · ${bg.length}`}</Text> : null}
@@ -1281,9 +1337,11 @@ export const register: Register = (on, options) => {
     const crew = await read($, agents)
     const runningAgents = crew.filter(a => a.status === 'running').length
     const bgRuns = await read($, background)
+    const inner = await read($, nested)
     // The Act button, always on the ribbon as a banner of what runs: running subagents first, background
-    // tasks second (`Act 1·2`). Dimmed at 0·0, drawn as pressed while its panel is open.
-    const counts = `${runningAgents}·${bgRuns.length}`
+    // tasks second (`Act 1·2`), nested sessions third while there are any. Dimmed at 0·0, drawn as pressed
+    // while its panel is open.
+    const counts = `${runningAgents}·${bgRuns.length}${inner.length > 0 ? `·${inner.length}` : ''}`
     const agentsText = `Act ${counts}`
     /** What a tight row draws on the button. */
     const tightAgents = counts
@@ -1296,7 +1354,7 @@ export const register: Register = (on, options) => {
           key="agents-toggle"
           label={isTight ? tightAgents : agentsText}
           variant={isPaneOpen ? 'primary' : undefined}
-          dimColor={runningAgents === 0 && bgRuns.length === 0 && !isPaneOpen}
+          dimColor={runningAgents === 0 && bgRuns.length === 0 && inner.length === 0 && !isPaneOpen}
           onPress={() => togglePane($)}
         >
           {isTight ? tightAgents : agentsText}
@@ -1320,10 +1378,10 @@ export const register: Register = (on, options) => {
       return [<Text key={`${key}-on`} color={colour}>{d.on}</Text>, <Text key={`${key}-off`} color={EMPTY}>{d.off}</Text>]
     }
     const steps = await read($, plan)
-    // Something runs: the turn, a subagent or background work. Only then do the bar's dots twinkle.
-    const isActive = e.props.isWorking || runningAgents > 0 || bgRuns.length > 0
-    // A subagent waits for an approval: the bar turns amber.
-    const isAsking = crew.some(a => a.status === 'running' && a.isWaiting === true)
+    // Something runs: the turn, a subagent, background work or a nested session. Only then do the bar's dots twinkle.
+    const isActive = e.props.isWorking || runningAgents > 0 || bgRuns.length > 0 || inner.length > 0
+    // A subagent waits for an approval, or a nested session for the person: the bar turns amber.
+    const isAsking = crew.some(a => a.status === 'running' && a.isWaiting === true) || inner.some(n => n.isWaiting)
     // The list shows while it is open, between turns too, and for a while after it finishes.
     const shown = steps && isShown(steps, now) ? steps : null
     const step = shown ? currentOf(shown) : undefined
@@ -1336,8 +1394,8 @@ export const register: Register = (on, options) => {
     // Where the surface draws and the band has the room, the bar; else the text row.
     const isDrawn = Svg !== null && shown !== null && trackPx >= MIN_BAR_PX && segPx(shown.steps.length, trackPx) >= MIN_SEG_PX
     const toolRuns = await read($, tools)
-    // A row per subagent, on a wide desktop band; the running label then leaves their count out.
-    const agentRuns = e.surface === 'desktop' && Svg && kindOf(columns) === 'wide' ? rowsOf(crew) : []
+    // A row per subagent and nested session, on a wide desktop band; the running label then leaves the subagents' count out.
+    const agentRuns = e.surface === 'desktop' && Svg && kindOf(columns) === 'wide' ? allRows(crew, inner) : []
     const labelOf = (max: number) => runningLabel(toolRuns, agentRuns.length > 0 ? [] : crew, bgRuns, now, max)
     // One line: alone the label spans the band; beside a plan step it takes at most a third, and in the
     // text row leaves the step its 12 cells. Short of 12 itself it moves to its own row under the step.
