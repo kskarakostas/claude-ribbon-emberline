@@ -2008,7 +2008,7 @@ test('an approval turns the bar amber', async ($, on) => {
 })
 
 test('a list left open while neither the session nor a subagent works reads as waiting', async ($, on) => {
-  await start($, on)
+  const { clock } = await start($, on)
   await reply($)
   await say($, { items: ITEMS, scope: 'first_task' })
   const isWaiting = async (isWorking: boolean) => {
@@ -2022,11 +2022,18 @@ test('a list left open while neither the session nor a subagent works reads as w
   await spawnOne($)
   expect(await isWaiting(false)).toBe(false)
   await end($, 'answer', 'a1')
+  await clock.settle()
+  expect(await isWaiting(false)).toBe(true)
+  // A step that finishes as the turn ends slides first, and reads as waiting once that is over.
+  await say($, { advance: true })
+  expect(await isWaiting(false)).toBe(false)
+  await clock.advance(1_000)
   expect(await isWaiting(false)).toBe(true)
   // Background work goes on by itself.
   await stop($, [SHELL])
   expect(await isWaiting(false)).toBe(true)
   await wrapUp($)
+  await clock.advance(1_000)
   expect(await isWaiting(false)).toBe(false)
 })
 

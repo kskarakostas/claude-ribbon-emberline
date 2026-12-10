@@ -1442,7 +1442,7 @@ export const register: Register = (on, options) => {
     // A subagent waits for an approval, or a nested session for the person: the bar turns amber.
     const isAsking = crew.some(a => a.status === 'running' && a.isWaiting === true) || inner.some(n => n.isWaiting)
     // The session has an open list and neither a turn nor a subagent of its own at work on it: the bar turns grey.
-    const isWaiting = !e.props.isWorking && runningAgents === 0
+    const isIdle = !e.props.isWorking && runningAgents === 0
     // The list shows while it is open, between turns too, and for a while after it finishes.
     const shown = steps && isShown(steps, now) ? steps : null
     const step = shown ? currentOf(shown) : undefined
@@ -1478,7 +1478,7 @@ export const register: Register = (on, options) => {
         const isFrame = e.surface === 'desktop'
         const from = slideFrom(shown, now)
         // It counts as moving, and not as waiting, while it slides: a turn ending then would change the source, and the bar would slide again.
-        const b = planBarSvg(shown, trackPx, isActive || from !== undefined, { embed: isFrame, slideFrom: from, isAsking, isWaiting: isWaiting && from === undefined })
+        const b = planBarSvg(shown, trackPx, isActive || from !== undefined, { embed: isFrame, slideFrom: from, isAsking, isWaiting: isIdle && from === undefined })
         parts = [
           <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={isFrame} />,
           <Box key="plan-pct" flexShrink={0}><Text color={MUTED}>{` ${Math.round(doneShare(shown) * 100)}%`}</Text></Box>,
