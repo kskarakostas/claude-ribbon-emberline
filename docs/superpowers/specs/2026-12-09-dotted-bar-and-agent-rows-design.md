@@ -127,14 +127,15 @@ Reply with only a JSON array of strings, one per step, same order.
 - **Description, model, status, times:** already in the `agents` list (`agent.spawn`, `turn.step`, `turn.complete`).
 - **Tool:** the `tool.call` hook, for a call whose `agentId` is in that list. One state change per call, at its start.
 - **Still running:** a subagent whose turn ended while it waits on background work or on a subagent of its own is still running (`$.agent.list()` says `waiting`). On each 30 s tick, one that Emberline holds as running but the engine lists as ended, idle or not at all is marked done, so a subagent that never reports its end cannot pin the rows. Both also correct the `Act` count.
-- **Approval** (amended 2026-12-10): a subagent needs approval while three things hold. The session waits on a permission prompt (`session.state` says `waiting` on `permission prompt`); the subagent has a call in flight that has not been allowed yet (its `tool.call` began, its `tool.run` has not fired); and the main session has no such call of its own, since the prompt is then more likely the main session's. A call that auto mode settles opens no prompt. With several subagents held at once the prompt names none, so each of them shows amber until its own call is allowed or refused.
+- **Approval starts** (amended 2026-12-10): at Claude Code's own notification that a permission prompt waits (`classic.Notification`, `notification_type` `permission_prompt`), which it sends when a prompt has gone 6 s without an answer. It names no subagent, so it marks each one with a call held at that moment: its `tool.call` began and its `tool.run` has not fired. It marks none while the main session has a held call of its own, since the prompt is then more likely that one's. A prompt answered within 6 s never shows.
+- **Approval ends:** for that call alone, when `tool.run` fires for it (the engine does so once a call is allowed) or its `tool.call` ends (a refusal). The subagent's turn ending clears them all.
 - **No `classic.PermissionRequest` hook.** The first design used one. The engine (2.1.335, read in its binary) tells the app that a connector prompt may be answered from the person's standing grant only when no mod hooks that event, so a mod that only looked would likely bring extra prompts in every session.
 - Every one of these hooks passes the call through unchanged and never throws. A hook that fails costs a row's accuracy, never the tool call.
 
 ### State
 
 - `AgentRun` gains `tool?: string`, `isWaiting?: boolean` and `runAt?: number` (when its current run began). `AgentStatus` gains `stopped`, for a turn that ended `aborted`.
-- The calls in flight live in a module variable, so a plugin reload forgets them; the subagent's next call or the end of its turn puts its row right, and the engine raises `session.state` again for a mod that loads while a prompt is open.
+- The calls in flight live in a module variable, so a plugin reload forgets them; the subagent's next call or the end of its turn puts its row right.
 
 ## Tests
 
@@ -149,7 +150,7 @@ Reply with only a JSON array of strings, one per step, same order.
 
 - **Labels:** on 2026-12-09, through the CLI with `claude-haiku-5-5` at low effort, the instructions above ran on nine real lists (55 titles). Every reply had the right count; 49 labels kept to two words; the API took 1.5 to 3.8 s; each list cost under $0.0003. Not yet run inside Emberline.
 - **Engine:** `$.model.complete`, `tool.run` and the Svg limits were read in `.claude-plugin/types/claude-code/index.d.ts`.
-- **Approval signal:** on 2026-12-10, in one Haiku session run through the desktop's engine (2.1.335, stream-json), a background subagent's Bash prompt raised `session.state` `waiting` on `permission prompt` 0.02 s after its `tool.call`, while the main session was running a command of its own. It went back to `busy` when the prompt closed, with no `tool.run` for the refused call.
+- **Approval signal:** on 2026-12-10, in short Haiku sessions run through both the desktop's engine (2.1.335) and the terminal's (2.1.327), a subagent's Bash prompt raised that notification 6.0 s after its `tool.call`, and its `tool.run` fired when it was allowed. `session.state` would show it at once, but 2.1.327 does not know that event, and a module that hooks an unknown event does not load.
 
 ## Risks
 

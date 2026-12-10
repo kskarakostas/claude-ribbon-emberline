@@ -107,44 +107,46 @@ Each row is `<rect class="row">` then its dot and texts; the last line, when the
 
 ### Task 3: The current tool and the approval
 
+Amended 2026-12-10: the approval comes from Claude Code's notification and not from a `classic.PermissionRequest` hook, which changes how the engine treats prompts (see the spec). `session.state` was considered too, and 2.1.327 does not have it.
+
 **Files:**
 - Create: `hooks/flights.ts`
-- Modify: `hooks/register.tsx` (`tool.call`, `turn.complete`; new `tool.run` and `session.state` handlers)
+- Modify: `hooks/register.tsx` (`tool.call`, `turn.complete`; new `tool.run` and `classic.Notification` handlers)
 - Test: `tests/agents.test.ts`
 
 **Interfaces:**
 - Consumes: `AgentRun.tool` and `isWaiting` (Task 1).
-- Produces, in `hooks/flights.ts`: `newFlights()` returning (amended 2026-12-10: no `classic.PermissionRequest` hook, see the spec)
+- Produces, in `hooks/flights.ts`: `newFlights()` returning
   - `start(callId: string, agentId: string | undefined, tool: string): void`; no `agentId` is the main session
-  - `allow(callId: string): void`: the call was allowed, so it holds no prompt.
+  - `allow(callId: string): void`: the call was allowed, so it is no longer held.
   - `end(callId: string): void`
   - `clear(agentId: string): void`
-  - `setPrompt(isOpen: boolean): void`: whether the session waits on a permission prompt.
+  - `prompt(): string[]`: a permission prompt waits. Marks every held call of a subagent as asking and returns those subagents' ids, each once; marks none while the main session has a held call.
   - `toolOf(agentId: string): string | undefined`: the tool this subagent last started, until `clear`.
-  - `isAsking(agentId: string): boolean`: a prompt is open, this subagent has a call not yet allowed, and the main session has none.
+  - `isAsking(agentId: string): boolean`: one of its calls is marked.
 
 - [x] **Step 1: Write the failing tests.** On `newFlights` alone:
-  - `a subagent asks while a prompt is open and its call is not allowed`: each of the three conditions, taken away in turn.
-  - `a call of the main session that is held takes the prompt for itself`: with the main session's call held too, the subagent does not ask; once that call is allowed or ends, it does.
-  - `an allowed call leaves another held call asking`: two calls of A, one allowed.
-  - `two held subagents both ask, and each stops on its own`.
+  - `a prompt marks a subagent whose call is held`, and not one whose call was allowed, ended or never began.
+  - `a call the main session holds takes the prompt for itself`: none marked; once that call is allowed or ends, the next `prompt` marks.
+  - `allowing or ending the marked call ends it`, and an allowed call leaves another marked call of the same subagent asking.
+  - `two held subagents are both marked, and each stops on its own`.
   - `clear` empties one subagent's calls and not another's; `toolOf` is the last started, even after its call ends.
 
   Band level, with a spawned `a1`:
   - `a subagent's call names its tool`, and it stays after the call ends; of two parallel calls the later one's name stands.
-  - `an approval shows and goes when the call is allowed`: a held call and `session.state` `waiting` on `permission prompt` set `isWaiting`; its `tool.run` clears it.
-  - `an approval goes when the call is refused`, and `when the session no longer waits`.
-  - `a prompt that is not a permission prompt raises nothing`: `waiting` on `input needed`.
+  - `an approval shows and goes when the call is allowed`: a held call and a `classic.Notification` of type `permission_prompt` set `isWaiting`; the call's `tool.run` clears it.
+  - `an approval goes when the call is refused`.
+  - `another notification raises nothing`: type `idle_prompt`.
   - `a prompt of the main session's raises nothing`.
   - `the end of its turn clears an approval`: with none in flight after a reload (set `isWaiting` in the stored list), `turn.complete` clears it.
   - `an unknown subagent changes nothing`.
-  - `the calls pass through`: each handler returns what `next` returned, and a `next` that rejects rejects the call with the same error, with the flight ended.
+  - `the calls pass through`: each handler returns what `next` returned, and a `tool.call` whose `next` rejects rejects with the same error and ends its flight.
 
   Read the atoms through the Running panel or a stored-list helper like `seedPlan` in `tests/regressions.test.ts`.
 
 - [x] **Step 2: Run them to see them fail.**
 
-- [x] **Step 3: Implement.** In `tool.call`, a counted subagent's call starts a flight under `e.tool_use_id` (a counter of its own where absent), sets `tool` once at its start, and ends the flight in a `finally`. `isWaiting` is written only when it changes. `session.state` sets the prompt and passes on. After any of these changes every row whose `isWaiting` differs is put right in one write. Each piece of bookkeeping sits in its own `try`.
+- [x] **Step 3: Implement.** In `tool.call`, every call starts a flight under `e.tool_use_id` (a counter of its own where absent) and ends it in a `finally`; a counted subagent's sets `tool` once at its start. `isWaiting` is written only when it changes. `classic.Notification` marks and passes on. Each piece of bookkeeping sits in its own `try`.
 
 - [x] **Step 4: Run the tests.** All pass; `validate` lists no new item.
 
@@ -202,5 +204,5 @@ Each row is `<rect class="row">` then its dot and texts; the last line, when the
 - [ ] **Step 5: Live check on the desktop, by K. S. Karakostas,** with four or more subagents running:
   1. Do the rows flicker as tools change? If so, tool names update at most once a second.
   2. Is the ribbon still in view with the card open? If not, show two rows.
-  3. Does amber come on at a real approval prompt and go off when it is answered?
+  3. Does amber come on when a real approval prompt has waited six seconds, and go off when it is answered?
   4. Does a call that auto mode allows by itself leave the row blue?
