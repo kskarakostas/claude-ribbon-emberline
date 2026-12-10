@@ -162,15 +162,45 @@ const HOST = { HOME: '/home/k', CLAUDE_CODE_HOST_SESSION_ID: 'local_p' }
 const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 8, bodyColumns: 100, scroll: { offset: 0, bodyRows: 8 }, view: {} } as const
 const PANE = { title: 'Running', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} } as const
 
-/** A session in the app, whose list answers as `app.answer` does at the time; with every call made and every write of what shows. */
-const start = async ($: Engine, on: On, answer: () => unknown, vars: Record<string, string> = HOST) => {
-  const app = { answer, calls: [] as unknown[], writes: 0, uses: [] as object[] }
-  mock.store(on)
+/** What the app says of this session itself. */
+const self = (o: object = {}) => said(JSON.stringify({ sessionId: 'local_p', state: 'working', ...o }))
+const NESTED = self({ nestedUnder: 'local_top', parentSessionId: 'local_top' })
+type Call = { server: string; tool: string; args: unknown }
+
+/**
+ * A session in the app, whose list answers as `app.answer` does at the time and which is as `app.self` says; with every
+ * call made, every write of what shows, and the store: what it holds, the progress saves tried, and whether it fails.
+ */
+const start = async ($: Engine, on: On, answer: () => unknown, vars: Record<string, string> = HOST, o: { self?: unknown; seed?: Record<string, unknown> } = {}) => {
+  const app = {
+    answer,
+    self: o.self ?? self(),
+    calls: [] as Call[],
+    lists: () => app.calls.filter(c => c.tool === 'list_sessions').length,
+    writes: 0,
+    uses: [] as object[],
+    store: new Map<string, unknown>(Object.entries(o.seed ?? {})),
+    saves: 0,
+    fails: 'never' as 'never' | 'refuses' | 'hangs',
+  }
+  /** What the store answers, unless it fails just now. */
+  const stored = (key: string, value: () => unknown) => {
+    if (key.startsWith('progress:') && app.fails === 'refuses') throw new Error('locked')
+    if (key.startsWith('progress:') && app.fails === 'hangs') return new Promise(() => {}) as never
+    return { value: value() } as never
+  }
+  on('store.get', (_, e) => stored(e.key, () => app.store.get(e.key)))
+  on('store.set', (_, e) => {
+    if (e.key.startsWith('progress:')) app.saves++
+    return stored(e.key, () => void app.store.set(e.key, JSON.parse(JSON.stringify(e.value))))
+  })
+  on('store.delete', (_, e) => stored(e.key, () => void app.store.delete(e.key)))
+  on('store.keys', () => ({ value: [...app.store.keys()] }) as never)
   mock.env(on, vars)
   const clock = mock.clock(on, { now: 1_000_000 })
   on('mcp.call', async (_, e) => {
     app.calls.push({ server: e.server, tool: e.tool, args: e.args })
-    return (await app.answer()) as never
+    return (e.tool === 'list_sessions' ? await app.answer() : app.self) as never
   })
   on('state.set', (_, e, next) => {
     if (e.plugin === 'emberline' && e.key === 'nested') app.writes++
@@ -179,6 +209,7 @@ const start = async ($: Engine, on: On, answer: () => unknown, vars: Record<stri
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'agents-panel' } }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000 }, rateLimits: [] } }))
+  on('tool.call', () => ({ result: {} }) as never)
   on('turn.step', async function* () {
     return {
       turnId: 't',
@@ -200,6 +231,13 @@ const start = async ($: Engine, on: On, answer: () => unknown, vars: Record<stri
   }
   return { clock, app, pass }
 }
+const UPDATE = 'mcp__ccd_turn__update_plan'
+/** A request of the turn, which calls what `app.uses` says. */
+const step = async ($: Engine) => {
+  const stream = ($.turn.step as (e: unknown) => AsyncIterable<unknown>)({ turnId: 't', index: 0, model: MODEL, messageCount: 1 })
+  for await (const _ of stream) void _
+}
+const callTool = ($: Engine, tool: string, agentId?: string) => ($.tool.call as (e: unknown) => Promise<unknown>)({ tool, agentId })
 const look = async ($: Engine) => {
   const ui = await $.ui.mount({ plugin: 'emberline', surface: 'desktop', component: 'AbovePrompt', props: BAND })
   const button = await ui.find({ key: 'agents-toggle' })
@@ -224,9 +262,12 @@ test('a nested session shows on the ribbon', async ($, on) => {
   expect(seen.rows).toBe('Running: Session a, Session, Working, 10s')
 })
 
-test("the call asks for this session's family only", async ($, on) => {
+test("it asks for this session's family and for itself, and nothing else", async ($, on) => {
   const { app } = await start($, on, () => NONE)
-  expect(app.calls).toEqual([{ server: 'ccd_session_mgmt', tool: 'list_sessions', args: { linked: true, limit: 100 } }])
+  expect(app.calls).toEqual([
+    { server: 'ccd_session_mgmt', tool: 'list_sessions', args: { linked: true, limit: 100 } },
+    { server: 'ccd_session_mgmt', tool: 'get_session', args: { session_id: 'self' } },
+  ])
 })
 
 test('no nested session, no third number', async ($, on) => {
@@ -247,13 +288,13 @@ test('outside the app it never asks', async ($, on) => {
 test('it asks every 30 seconds with none to show', async ($, on) => {
   const { app, pass } = await start($, on, () => NONE)
   await pass(60)
-  expect(app.calls.length).toBe(3)
+  expect(app.lists()).toBe(3)
 })
 
 test('it asks every 10 seconds while one shows', async ($, on) => {
   const { app, pass } = await start($, on, () => lists(under('a')))
   await pass(60)
-  expect(app.calls.length).toBe(7)
+  expect(app.lists()).toBe(7)
 })
 
 test('it goes when the session finishes', async ($, on) => {
@@ -295,15 +336,14 @@ test('a hung app holds up nothing', async ($, on) => {
   const { app, pass } = await start($, on, () => new Promise(() => {}))
   expect((await look($)).act).toBe('Act 0·0')
   await pass(30)
-  expect(app.calls.length).toBe(2)
+  expect(app.lists()).toBe(2)
 })
 
 test('one that waits turns the bar amber', async ($, on) => {
   const { app, pass } = await start($, on, () => lists(under('a')))
   const items = [{ content: 'One', status: 'in_progress' }, { content: 'Two', status: 'pending' }]
-  app.uses = [{ name: 'mcp__ccd_turn__update_plan', input: { items, scope: 'first_task' } }]
-  const stream = ($.turn.step as (e: unknown) => AsyncIterable<unknown>)({ turnId: 't', index: 0, model: MODEL, messageCount: 1 })
-  for await (const _ of stream) void _
+  app.uses = [{ name: UPDATE, input: { items, scope: 'first_task' } }]
+  await step($)
   const working = await look($)
   expect(working.sources.some(x => x.includes('>? 1/2'))).toBe(false)
   expect(working.sources.some(x => x.includes('>1/2'))).toBe(true)
@@ -331,6 +371,126 @@ test('the panel lists them', async ($, on) => {
 test('an unchanged answer writes nothing', async ($, on) => {
   const { app, pass } = await start($, on, () => lists(under('a')))
   await pass(30)
-  expect(app.calls.length).toBe(4)
+  expect(app.lists()).toBe(4)
   expect(app.writes).toBe(1)
+})
+
+const ITEMS = [{ content: 'One', status: 'in_progress' }, { content: 'Two', status: 'pending' }]
+/** What this session saved of itself, without when. */
+const savedOf = (app: { store: Map<string, unknown> }) => {
+  const entry = app.store.get('progress:local_p') as Record<string, unknown> | undefined
+  if (!entry) return undefined
+  const { at, ...rest } = entry
+  expect(typeof at).toBe('number')
+  return rest
+}
+
+test('a nested session saves its progress', async ($, on) => {
+  const { app, pass } = await start($, on, () => NONE, HOST, { self: NESTED })
+  app.uses = [{ name: UPDATE, input: { items: ITEMS, scope: 'first_task' } }]
+  await step($)
+  await callTool($, 'Bash')
+  await pass(10)
+  expect(savedOf(app)).toEqual({ tool: 'Bash', list: { done: 0, total: 2, step: 1 } })
+
+  app.uses = [{ name: UPDATE, input: { advance: true } }]
+  await step($)
+  await pass(10)
+  expect(savedOf(app)).toEqual({ tool: 'Bash', list: { done: 1, total: 2, step: 2 } })
+})
+
+test('an unchanged entry is saved once', async ($, on) => {
+  const { app, pass } = await start($, on, () => NONE, HOST, { self: NESTED })
+  await callTool($, 'Bash')
+  await pass(60)
+  expect(app.saves).toBe(1)
+})
+
+for (const [what, vars, isSelf] of [
+  ['one at the top level', HOST, true],
+  ['one the app says nothing of', HOST, false],
+  ['one outside the app', { HOME: '/home/k' }, true],
+] as const) {
+  test(`${what} saves nothing`, async ($, on) => {
+    const { app, pass } = await start($, on, () => NONE, vars, { self: isSelf ? self() : said('oops') })
+    await callTool($, 'Bash')
+    await pass(300)
+    expect(app.saves).toBe(0)
+  })
+}
+
+test("a subagent's tool and the app's own do not count", async ($, on) => {
+  const { app, pass } = await start($, on, () => NONE, HOST, { self: NESTED })
+  await callTool($, 'Bash')
+  await callTool($, 'Read', 'a1')
+  await callTool($, UPDATE)
+  await pass(10)
+  expect(savedOf(app)).toEqual({ tool: 'Bash' })
+})
+
+test('a list that is wrapped up leaves the entry', async ($, on) => {
+  const { app, pass } = await start($, on, () => NONE, HOST, { self: NESTED })
+  app.uses = [{ name: UPDATE, input: { items: ITEMS, scope: 'first_task' } }]
+  await step($)
+  await pass(10)
+  app.uses = [{ name: 'mcp__ccd_turn__wrap_up', input: { recap: 'Done.' } }]
+  await step($)
+  await pass(10)
+  expect(savedOf(app)).toEqual({ list: { done: 2, total: 2, step: 2 } })
+  await pass(40)
+  expect(savedOf(app)).toEqual({})
+})
+
+const ENTRY = { tool: 'Bash', list: { done: 3, total: 8, step: 4, label: 'Evaluation' }, at: 1 }
+
+test("the parent's row shows what its session saved", async ($, on) => {
+  const { app, pass } = await start($, on, () => lists(under('a'), under('b')), HOST, { seed: { 'progress:a': ENTRY, 'progress:b': 'damaged' } })
+  const seen = await look($)
+  expect(seen.rows).toBe('Running: Session a, 4/8 Evaluation, Bash, 0s; Session b, Session, Working, 0s')
+  expect(seen.sources.some(x => x.includes('class="fill"'))).toBe(true)
+  expect(await panel($)).toContain('4/8 Evaluation · Bash · 0s')
+
+  app.store.set('progress:a', { ...ENTRY, tool: 'Read' })
+  await pass(10)
+  expect((await look($)).rows).toContain('Session a, 4/8 Evaluation, Read, 10s')
+  app.store.delete('progress:a')
+  await pass(10)
+  expect((await look($)).rows).toContain('Session a, Session, Working, 20s')
+})
+
+for (const fails of ['refuses', 'hangs'] as const) {
+  test(`a store that ${fails} keeps the progress it held`, async ($, on) => {
+    const { app, pass } = await start($, on, () => lists(under('a')), HOST, { seed: { 'progress:a': ENTRY } })
+    app.fails = fails
+    await pass(30)
+    expect((await look($)).rows).toContain('4/8 Evaluation, Bash')
+    app.fails = 'never'
+    app.store.set('progress:a', { ...ENTRY, tool: 'Read' })
+    await pass(20)
+    expect((await look($)).rows).toContain('4/8 Evaluation, Read')
+  })
+
+  test(`a save that the store ${fails} is tried again`, async ($, on) => {
+    const { app, pass } = await start($, on, () => NONE, HOST, { self: NESTED })
+    app.fails = fails
+    await callTool($, 'Bash')
+    await pass(20)
+    expect(app.saves).toBe(2)
+    app.fails = 'never'
+    await pass(10)
+    expect(savedOf(app)).toEqual({ tool: 'Bash' })
+  })
+}
+
+test('old entries go when a session starts', async ($, on) => {
+  const HOUR = 3_600_000
+  const seed = {
+    'progress:old': { ...ENTRY, at: 1_000_000 - 48 * HOUR },
+    'progress:undated': { tool: 'Bash' },
+    'progress:damaged': null,
+    'progress:new': { ...ENTRY, at: 1_000_000 - HOUR },
+    pingLog: [],
+  }
+  const { app } = await start($, on, () => NONE, HOST, { seed })
+  expect([...app.store.keys()]).toEqual(['progress:new', 'pingLog'])
 })

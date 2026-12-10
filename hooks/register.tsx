@@ -14,6 +14,7 @@ import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshPa
 import { newFlights } from './flights'
 import type { Flights } from './flights'
 import { allRows, nestedFrom, sameNested, sessionsIn } from './nested'
+import { isNestedIn, panelWords, parseProgress, progressKey, progressOf } from './progress'
 import type { AgentRun, BackgroundRun, CacheFacts, ContextMix, CrFields, CrForm, CrMode, CrView, Fold, Ledger, NestedRun, PaceLog, PingRecord, Plan, ToolRun, Warm, Window } from '../types'
 import {
   ACCENT, EMPTY, ERROR, HUE, INK, MUTED, ROBO_SIZE, TEXT, ticksSvg, tok, TTL_MS, WARN, WORD,
@@ -782,20 +783,71 @@ const NESTED_IDLE_MS = 30_000
 /** Without a good answer this long, what shows may no longer be so, and goes. PROPOSED. */
 const NESTED_LOST_MS = 60_000
 
-/** The app's id for this session, the ticks since it was last asked, and when it last answered well. Lost on reload. */
-type NestedPoll = { readonly me: string; ticks: number; goodAt: number }
+/** A saved progress older than this is of no use to anyone. PROPOSED. */
+const PROGRESS_KEPT_MS = 24 * HOUR_MS
 
-/** Asks the app which sessions nested under this one work or wait. It goes to no model and asks for no approval. Never throws. */
+/**
+ * The app's id for this session, the ticks since it was last asked, when it last answered well, whether this
+ * session is itself nested, and the progress it last saved, as JSON. Lost on reload.
+ */
+type NestedPoll = { readonly me: string; ticks: number; goodAt: number; isNested: boolean; saved?: string }
+
+/** What the store holds under `key`, in a box, since it may hold nothing; null when it fails or is late. */
+const stored = ($: EngineInterface, key: string): Promise<{ value: unknown } | null> => inTime($, $.store.get(key).then(value => ({ value })))
+
+/** A nested session with the progress it saved, or with what it was last known to be where the store fails. */
+const withProgress = async ($: EngineInterface, n: NestedRun, last: NestedRun | undefined): Promise<NestedRun> => {
+  const entry = await stored($, progressKey(n.id))
+  const progress = entry ? parseProgress(entry.value) : last?.progress
+  return progress ? { ...n, progress } : n
+}
+
+/** Saves how far this session has got, for the one it is nested under: only if it is, and only a change. Never throws. */
+const saveProgress = async ($: EngineInterface, poll: NestedPoll, tool: string | undefined): Promise<void> => {
+  try {
+    if (!poll.isNested) return
+    const now = await $.clock.now()
+    const progress = progressOf(await read($, plan), tool, now)
+    const json = JSON.stringify(progress)
+    if (json === poll.saved) return
+    const isSaved = await inTime($, $.store.set(progressKey(poll.me), { ...progress, at: now }).then(() => true))
+    if (isSaved) poll.saved = json
+  } catch {
+    // The next tick tries again.
+  }
+}
+
+/** Deletes the progress of sessions that have not saved any for long. Never throws. */
+const dropOldProgress = async ($: EngineInterface): Promise<void> => {
+  try {
+    const now = await $.clock.now()
+    for (const key of (await inTime($, $.store.keys())) ?? []) {
+      if (!key.startsWith(progressKey(''))) continue
+      const entry = await stored($, key)
+      if (!entry) continue
+      const at = (entry.value as { at?: unknown } | null | undefined)?.at
+      if (typeof at !== 'number' || now - at >= PROGRESS_KEPT_MS) await inTime($, $.store.delete(key))
+    }
+  } catch {
+    // The next session's start tries again.
+  }
+}
+
+/** Asks the app which sessions nested under this one work or wait, and whether this one is nested. It goes to no model and asks for no approval. Never throws. */
 const pollNested = async ($: EngineInterface, poll: NestedPoll): Promise<void> => {
   try {
     poll.ticks = 0
-    const answer = await inTime($, $.mcp.call('ccd_session_mgmt', 'list_sessions', { linked: true, limit: 100 }))
+    const [answer, own] = await Promise.all([
+      inTime($, $.mcp.call('ccd_session_mgmt', 'list_sessions', { linked: true, limit: 100 })),
+      inTime($, $.mcp.call('ccd_session_mgmt', 'get_session', { session_id: 'self' })),
+    ])
+    poll.isNested = (own && !own.isError ? isNestedIn(own.content) : null) ?? poll.isNested
     const sessions = answer && !answer.isError ? sessionsIn(answer.content) : null
     const now = await $.clock.now()
     if (sessions) poll.goodAt = now
     else if (now - poll.goodAt < NESTED_LOST_MS) return
     const held = await read($, nested)
-    const put = nestedFrom(sessions ?? [], poll.me, held, now)
+    const put = await Promise.all(nestedFrom(sessions ?? [], poll.me, held, now).map(n => withProgress($, n, held.find(h => h.id === n.id))))
     if (!sameNested(held, put)) await update($, nested, () => put)
   } catch {
     // The next tick tries again.
@@ -972,6 +1024,8 @@ export const register: Register = (on, options) => {
   // Reset on reload too: a subagent's next call or the end of its turn puts its row right.
   const flights = newFlights()
   let flightSeq = 0
+  /** The tool the main session last started, for the session this one may be nested under. */
+  let lastTool: string | undefined
   // Whether the app has sent a stop list this session. Where an organization withholds the stop hooks,
   // nothing would end a live background entry, so it ends with the turn. Reset on reload, which at worst
   // restarts an entry's age when the next list re-adds it.
@@ -1011,9 +1065,13 @@ export const register: Register = (on, options) => {
     // Only the desktop app gives a session this id, and only it knows of nested ones. Not awaited: it may be slow to answer.
     const me = await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => undefined)
     if (me) {
-      const poll: NestedPoll = { me, ticks: 0, goodAt: await $.clock.now() }
+      const poll: NestedPoll = { me, ticks: 0, goodAt: await $.clock.now(), isNested: false }
       void pollNested($, poll)
-      $.clock.every(NESTED_TICK_MS, () => tickNested($, poll))
+      void dropOldProgress($)
+      $.clock.every(NESTED_TICK_MS, async () => {
+        await tickNested($, poll)
+        await saveProgress($, poll, lastTool)
+      })
     }
     return next(e)
   })
@@ -1072,6 +1130,7 @@ export const register: Register = (on, options) => {
   // No .catch: running `next` a second time would run the tool twice. The helpers never throw.
   on('tool.call', async ($, e, next) => {
     const { agentId, tool } = e
+    if (agentId === undefined && !tool.startsWith('mcp__ccd_')) lastTool = tool // the app's own tools are its plumbing
     const callId = e.tool_use_id || `call-${++flightSeq}`
     noteFlight($, flights, agentId, () => flights.start(callId, agentId, tool), true)
     try {
@@ -1302,7 +1361,7 @@ export const register: Register = (on, options) => {
           <Box key={`ns-${n.id}`} flexDirection="row">
             <Text color={n.isWaiting ? WARN : ACCENT}>▸ </Text>
             <Text>{clip(n.title, width)} </Text>
-            <Text dimColor>{`${n.isWaiting ? 'needs you' : 'working'} · ${fmtSpan(now - n.seenAt)}`}</Text>
+            <Text dimColor>{panelWords(n, now)}</Text>
           </Box>
         ))}
         {bg.length > 0 ? <Text key="bg-head" dimColor bold>{`Background tasks · ${bg.length}`}</Text> : null}

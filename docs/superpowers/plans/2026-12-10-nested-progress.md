@@ -37,11 +37,11 @@
 
 Done by the main session, not a subagent: it needs a live desktop session. Nothing of it is kept.
 
-- [ ] **Step 1: Write a throwaway mod** as in the 2026-12-10 nested sessions plan, Task 1. On load it fills its own store with 10 KB, times 30 `$.store.set` calls of one key and 30 `$.store.get` calls, makes the `get_session` call, and writes times, the answer's block types and its first 300 characters to a file in the scratchpad.
+- [x] **Step 1: Write a throwaway mod** as in the 2026-12-10 nested sessions plan, Task 1. On load it fills its own store with 10 KB, times 30 `$.store.set` calls of one key and 30 `$.store.get` calls, makes the `get_session` call, and writes times, the answer's block types and its first 300 characters to a file in the scratchpad.
 
-- [ ] **Step 2: Read the result.** Pass: the median `set` is under 50 ms and none over 500 ms; the `get_session` answer's first text block parses as a JSON object whose `sessionId` is this session's; no permission prompt.
+- [x] **Step 2: Read the result.** Pass: the median `set` is under 50 ms and none over 500 ms; the `get_session` answer's first text block parses as a JSON object whose `sessionId` is this session's; no permission prompt.
 
-- [ ] **Step 3: Record it** in the SDD ledger, and remove the mod and its store file.
+- [x] **Step 3: Record it** in the SDD ledger, and remove the mod and its store file.
   A slow store: save every 30 seconds instead, and say so. A `get_session` that fails: **stop and tell Kostas.**
 
 ---
@@ -146,7 +146,7 @@ How it behaves:
 - At `session.start`, in the app, entries whose `at` is missing or over a day old are deleted. Not awaited.
 - The panel's line uses `panelWords`.
 
-- [ ] **Step 1: Write the failing tests.** The `start` helper of `tests/nested.test.ts` gets a store of its own in place of `mock.store`: a Map behind `store.get`, `store.set`, `store.delete` and `store.keys`, that counts sets and can hang or refuse. Its `mcp.call` mock answers by `e.tool`, and the 1.12.0 tests count `list_sessions` alone.
+- [x] **Step 1: Write the failing tests.** The `start` helper of `tests/nested.test.ts` gets a store of its own in place of `mock.store`: a Map behind `store.get`, `store.set`, `store.delete` and `store.keys`, that counts sets and can hang or refuse. Its `mcp.call` mock answers by `e.tool`, and the 1.12.0 tests count `list_sessions` alone.
   - `the call asks for this session's family only` becomes: the two calls of the Global Constraints, no other.
   - `a nested session saves its progress`: after a list of two steps and a `Bash` call, the entry under `progress:local_p` within 10 s is `{ tool: 'Bash', list: { done: 0, total: 2, step: 1 }, at: ... }`.
   - `an unchanged entry is saved once`: over 60 s, one set.
@@ -159,13 +159,13 @@ How it behaves:
   - `old entries go when a session starts`: one of two days ago and one with no `at` go; one of an hour ago, and `pingLog`, stay.
   - In `tests/warm.test.ts`, `a store that never answers for progress does not hold up a ping`.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
-- [ ] **Step 4: Run the tests** on both engines: `claude plugin test .`, then the same with `/home/kara/.config/Claude/claude-code/2.1.335/e72c0f72b1e3/claude`. All pass on each; validate reads 41.
+- [x] **Step 4: Run the tests** on both engines: `claude plugin test .`, then the same with `/home/kara/.config/Claude/claude-code/2.1.335/e72c0f72b1e3/claude`. All pass on each; validate reads 41.
 
-- [ ] **Step 5: Commit** "Nested progress: each session saves its own, and its parent shows it".
+- [x] **Step 5: Commit** "Nested progress: each session saves its own, and its parent shows it".
 
 ---
 

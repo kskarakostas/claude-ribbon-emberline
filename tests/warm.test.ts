@@ -26,6 +26,7 @@ const start = async ($: Engine, on: On, fork: Fork = GOOD, now: number = NOW, sl
   const saved: Record<string, unknown> = {}
   on('store.get', (_, e) => ({ value: saved[e.key] }) as never)
   on('store.set', (_, e) => {
+    if (settings.hangProgress === 'yes' && e.key.startsWith('progress:')) return new Promise(() => {}) as never
     saved[e.key] = e.value
     return { value: undefined } as never
   })
@@ -252,6 +253,21 @@ test("an app that never says which sessions are nested does not hold up a ping",
   await command($, '2h')
   await clock.advance(50 * MIN)
   expect(calls).toBeGreaterThan(1)
+  expect(asked.length).toBe(1)
+})
+
+test('a store that never answers for progress does not hold up a ping', async ($, on) => {
+  mock.env(on, { CLAUDE_CODE_HOST_SESSION_ID: 'local_p' })
+  on('mcp.call', (_, e) => {
+    const text = e.tool === 'get_session' ? JSON.stringify({ state: 'working', nestedUnder: 'local_top' }) : '[]'
+    return { value: { content: [{ type: 'text', text }], isError: false } } as never
+  })
+  const { clock, asked, settings, saved } = await start($, on)
+  settings.hangProgress = 'yes'
+  await reply($)
+  await command($, '2h')
+  await clock.advance(50 * MIN)
+  expect(Object.keys(saved).some(key => key.startsWith('progress:'))).toBe(false)
   expect(asked.length).toBe(1)
 })
 
