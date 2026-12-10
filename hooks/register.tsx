@@ -737,28 +737,29 @@ const isCounted = async ($: EngineInterface, agentId: string | undefined): Promi
   }
 }
 
-/** Puts a counted subagent's tool, where one is given, and whether it waits on its row. Never throws. */
-const noteRow = async ($: EngineInterface, flights: Flights, agentId: string, tool?: string): Promise<void> => {
+/** Puts each counted subagent's tool, and whether it waits, on its row. Never throws. */
+const noteRows = async ($: EngineInterface, flights: Flights, ids: readonly string[]): Promise<void> => {
   try {
-    if (!(await isCounted($, agentId))) return
-    // Whether it waits is asked of the flights as the row is written, so two writes that cross leave the latest truth.
+    if (!(await read($, agents)).some(a => ids.includes(a.id))) return
+    // Both are asked of the flights as the rows are written, so two writes that cross leave the latest truth.
     await update($, agents, list =>
-      list.map(a => (a.id === agentId ? { ...a, tool: tool ?? a.tool, isWaiting: flights.isAsking(agentId) } : a)))
+      list.map(a => (ids.includes(a.id) ? { ...a, tool: flights.toolOf(a.id) ?? a.tool, isWaiting: flights.isAsking(a.id) } : a)))
   } catch {
-    // The row keeps its last word.
+    // The rows keep their last word.
   }
 }
 
 /**
- * One change to a subagent's calls in flight, then to its row: for a call that starts (`tool`),
- * or when whether it waits changed. Judged by the flights and not the row, since all the reads of
- * one hook see the moment of its first. Never throws, and waits for nothing: no tool call is held up.
+ * One change to the calls in flight, then to the caller's row: for a call that starts, or when whether
+ * it waits changed. Judged by the flights and not the row, since all the reads of one hook see the moment
+ * of its first. The main session has no row. Never throws, and waits for nothing: no tool call is held up.
  */
-const noteFlight = ($: EngineInterface, flights: Flights, agentId: string, change: () => void, tool?: string): void => {
+const noteFlight = ($: EngineInterface, flights: Flights, agentId: string | undefined, change: () => void, isStart = false): void => {
   try {
+    if (agentId === undefined) return change()
     const wasAsking = flights.isAsking(agentId)
     change()
-    if (tool !== undefined || flights.isAsking(agentId) !== wasAsking) void noteRow($, flights, agentId, tool)
+    if (isStart || flights.isAsking(agentId) !== wasAsking) void noteRows($, flights, [agentId])
   } catch {
     // The row misses this change.
   }
@@ -979,8 +980,7 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     const { agentId, tool } = e
     const callId = e.tool_use_id || `call-${++flightSeq}`
-    // Any loop's, so that nothing is awaited first; noteRow leaves one no spawn counts alone.
-    if (agentId) noteFlight($, flights, agentId, () => flights.start(callId, agentId, tool), tool)
+    noteFlight($, flights, agentId, () => flights.start(callId, agentId, tool), true)
     try {
       if (!isWatched(tool) || (await isCounted($, agentId))) return await noteBackground($, e, await next(e))
       const id = ++toolSeq
@@ -991,23 +991,25 @@ export const register: Register = (on, options) => {
         await dropTool($, id)
       }
     } finally {
-      if (agentId) noteFlight($, flights, agentId, () => flights.end(callId))
+      noteFlight($, flights, agentId, () => flights.end(callId))
     }
   })
 
-  // The call was allowed and is about to run, so its question is over.
+  // The call was allowed and is about to run, so no prompt of its waits.
   on('tool.run', async ($, e, next) => {
-    const { agentId, tool_use_id } = e
-    if (agentId) noteFlight($, flights, agentId, () => flights.settle(tool_use_id))
+    noteFlight($, flights, e.agentId, () => flights.allow(e.tool_use_id))
     return next(e)
   })
 
-  // The hooks beneath decide first: only a request none of them answered reaches the person.
-  on('classic.PermissionRequest', async ($, e, next) => {
-    const answer = await next(e)
-    const { agent_id, tool_name } = e
-    if (agent_id && !answer?.decision) noteFlight($, flights, agent_id, () => flights.ask(agent_id, tool_name))
-    return answer
+  // Claude Code says so once a prompt has gone 6 s without an answer.
+  on('classic.Notification', async ($, e, next) => {
+    try {
+      const marked = e.notification_type === 'permission_prompt' ? flights.prompt() : []
+      if (marked.length > 0) void noteRows($, flights, marked)
+    } catch {
+      // The rows miss this prompt.
+    }
+    return next(e)
   })
 
   on('agent.spawn', async ($, e, next) => {

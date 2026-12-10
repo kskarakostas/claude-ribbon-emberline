@@ -1389,16 +1389,19 @@ test('a call that fails still leaves the upper row', async ($, on) => {
 })
 
 test('a main turn ending clears any tool row left behind', async ($, on) => {
-  const hold = new Promise<void>(() => {})
+  let release = () => {}
+  const hold = new Promise<void>(r => { release = r })
   const { clock } = await start($, on, { hold })
   await reply($)
-  void tool($, 'Bash')
+  const call = tool($, 'Bash')
   await clock.advance(31_000)
   await end($, 'answer')
 
   const ui = await band($)
   expect(await ui.find({ type: 'Text', text: /Bash/ })).toBeUndefined()
   await ui.unmount()
+  release() // a call still held as the test ends can fail the file
+  await call
 })
 
 test('a failed first usage read still starts the band', async ($, on) => {
