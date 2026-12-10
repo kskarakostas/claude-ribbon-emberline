@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ACCENT, USAGE_SCALE, WARN } from '../hooks/cache-art'
+import { ACCENT, MUTED, USAGE_SCALE, WARN } from '../hooks/cache-art'
 import { applyPlan, currentOf } from '../hooks/plan'
 import { MIN_SEG_PX, PILL_PAD, PILL_SHARE, pillText, pillWords, planBarSvg, segPx, textPx } from '../hooks/plan-art'
 import type { Plan } from '../types'
@@ -145,6 +145,29 @@ test('asking turns it amber', async () => {
 
   const end = finished(SIX, 18 * MIN)
   expect(planBarSvg(end, 600, false, { isAsking: true }).source).toBe(planBarSvg(end, 600, false).source)
+})
+
+test('waiting turns it grey, and it says so', async () => {
+  const plan = labelled(planOf(SIX, 4), 'Fifth')
+  const { source, alt } = planBarSvg(plan, 600, false, { isWaiting: true })
+  expect(pill(source)).toContain(`fill="${MUTED}"`)
+  expect(fill(source)).toContain(`fill="${MUTED}"`)
+  expect(source).not.toContain(ACCENT)
+  expect(pillShown(source)).toMatch(/^5\/6<tspan[^>]*>Waiting<\/tspan>$/)
+  expect(source).toContain('<title>Fifth step, waiting</title>')
+  expect(source).toContain('<title>Sixth step, next</title>')
+  expect(alt).toBe('5/6 · Fifth step, waiting, 4 of 6 steps done')
+  // Where the word does not fit, the number alone.
+  expect(pillShown(planBarSvg(plan, 160, false, { isWaiting: true }).source)).toBe('5/6')
+})
+
+test('what asks for the person is amber though it waits, and a finished list stays green', async () => {
+  const open = labelled(planOf(SIX, 4), 'Fifth')
+  for (const plan of [open, finished(SIX, 18 * MIN)]) {
+    expect(planBarSvg(plan, 600, false, { isAsking: true, isWaiting: true })).toEqual(planBarSvg(plan, 600, false, { isAsking: true }))
+  }
+  const end = finished(SIX, 18 * MIN)
+  expect(planBarSvg(end, 600, false, { isWaiting: true })).toEqual(planBarSvg(end, 600, false))
 })
 
 test('text is escaped', async () => {

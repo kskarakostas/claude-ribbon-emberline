@@ -2007,6 +2007,29 @@ test('an approval turns the bar amber', async ($, on) => {
   expect(await look()).toEqual([PLAIN, PLAIN])
 })
 
+test('a list left open while neither the session nor a subagent works reads as waiting', async ($, on) => {
+  await start($, on)
+  await reply($)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  const isWaiting = async (isWorking: boolean) => {
+    const ui = await band($, isWorking)
+    const source = String((await planBar(ui))?.props.source)
+    await ui.unmount()
+    return source.includes('>Waiting<')
+  }
+  expect(await isWaiting(true)).toBe(false)
+  expect(await isWaiting(false)).toBe(true)
+  await spawnOne($)
+  expect(await isWaiting(false)).toBe(false)
+  await end($, 'answer', 'a1')
+  expect(await isWaiting(false)).toBe(true)
+  // Background work goes on by itself.
+  await stop($, [SHELL])
+  expect(await isWaiting(false)).toBe(true)
+  await wrapUp($)
+  expect(await isWaiting(false)).toBe(false)
+})
+
 test('a subagent that ended turns no bar amber, though its row still says it waits', async ($, on) => {
   const held = { id: 'a1', description: 'd', model: MODEL, status: 'done', startedAt: 0, endedAt: 1, isWaiting: true, tokens: 0, costUsd: 0 }
   on('state.get', (_, e, next) => (e.plugin === 'emberline' && e.key === 'agents' ? ({ value: { value: [held], version: 0 } } as never) : next(e)))

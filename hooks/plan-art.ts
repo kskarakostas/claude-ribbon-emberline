@@ -66,9 +66,9 @@ export const pillWords = (plan: Plan): { number: string; label: string } => {
 }
 
 /** A step's hover text. A reopened step may still carry its old time, so only a completed one shows it. */
-export const stepTip = (step: PlanStep, isCurrent: boolean): string => {
+export const stepTip = (step: PlanStep, isCurrent: boolean, isWaiting = false): string => {
   if (step.status === 'completed') return `${step.content}, ${step.spentMs !== undefined ? fmtSpan(step.spentMs) : 'done'}`
-  return `${step.content}, ${isCurrent ? 'running' : 'next'}`
+  return `${step.content}, ${!isCurrent ? 'next' : isWaiting ? 'waiting' : 'running'}`
 }
 
 /** How wide words are drawn at `size`, in px. The mod cannot measure text, so each letter counts by its kind, in em. */
@@ -114,8 +114,9 @@ const dotPaths = (end: number): string => {
 /**
  * `embed` carries Outfit inside the drawing: only for one drawn interactive (the desktop), see `svgDoc`.
  * `slideFrom` is the share done the fill and the pill slide from, once. `isAsking` turns an open list amber.
+ * `isWaiting` turns one grey that the session is not working on; one that asks stays amber.
  */
-export type BarOptions = { embed?: boolean; slideFrom?: number; isAsking?: boolean }
+export type BarOptions = { embed?: boolean; slideFrom?: number; isAsking?: boolean; isWaiting?: boolean }
 
 /** The bar as a drawing. `isMoving` twinkles its dots. */
 export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean, opts: BarOptions = {}): { source: string; w: number; h: number; alt: string } => {
@@ -123,7 +124,8 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean, opts:
   const finished = isFinished(plan)
   const current = currentOf(plan)
   const isAsking = opts.isAsking === true && !finished
-  const colour = finished ? USAGE_SCALE.green : isAsking ? WARN : ACCENT
+  const isWaiting = opts.isWaiting === true && !finished && !isAsking
+  const colour = finished ? USAGE_SCALE.green : isAsking ? WARN : isWaiting ? MUTED : ACCENT
   const n = plan.steps.length
   const share = doneShare(plan)
   const end = px(widthPx * share)
@@ -131,7 +133,7 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean, opts:
   const slide = slides ? ' class="slide"' : ''
 
   // The pill: centred on the fill's end, then pushed inside the track. Its label goes when there is no room for it.
-  const words = pillWords(plan)
+  const words = isWaiting ? { ...pillWords(plan), label: 'Waiting' } : pillWords(plan)
   const number = `${isAsking ? '? ' : ''}${words.number}`
   const bareW = Math.ceil(textPx(number) + 2 * PILL_PAD)
   const fullW = Math.ceil(bareW + LABEL_GAP + textPx(words.label))
@@ -160,7 +162,7 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean, opts:
     `<text class="pill-text" x="${px(pillX + pillW / 2)}" y="${px(BAR_H / 2 + PILL_FONT * 0.36)}" font-size="${PILL_FONT}" font-weight="600" fill="${INK}" text-anchor="middle">${esc(number)}${label}</text></g>` +
     // The hover areas, over everything, so each step's tip shows on its share of the track.
     plan.steps
-      .map((s, i) => `<rect class="seg" x="${px(i * step)}" y="0" width="${px(step)}" height="${BAR_H}" fill-opacity="0"><title>${esc(stepTip(s, s === current))}</title></rect>`)
+      .map((s, i) => `<rect class="seg" x="${px(i * step)}" y="0" width="${px(step)}" height="${BAR_H}" fill-opacity="0"><title>${esc(stepTip(s, s === current, isWaiting))}</title></rect>`)
       .join('')
 
   // Where things stand is in the drawing itself: the slide only says where they start, so without it the bar is simply right.
@@ -179,6 +181,6 @@ export const planBarSvg = (plan: Plan, widthPx: number, isMoving: boolean, opts:
   }
   const style = css ? `<style>@media (prefers-reduced-motion:no-preference){${css}}</style>` : ''
 
-  const alt = `${pillText(plan)}, ${doneOf(plan)} of ${n} steps done`
+  const alt = `${pillText(plan)}${isWaiting ? ', waiting' : ''}, ${doneOf(plan)} of ${n} steps done`
   return { source: svgDoc(widthPx, BAR_H, `${style}<defs>${defs}</defs>${g}`, true, embed), w: widthPx, h: BAR_H, alt }
 }

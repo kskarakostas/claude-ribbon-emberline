@@ -347,6 +347,8 @@ test('one that waits turns the bar amber', async ($, on) => {
   const working = await look($)
   expect(working.sources.some(x => x.includes('>? 1/2'))).toBe(false)
   expect(working.sources.some(x => x.includes('>1/2'))).toBe(true)
+  // This session itself only waits for the nested one.
+  expect(working.sources.some(x => x.includes('>1/2<') && x.includes('>Waiting<'))).toBe(true)
   app.answer = () => lists(under('a', { state: 'needs_input' }))
   await pass(10)
   const waiting = await look($)
