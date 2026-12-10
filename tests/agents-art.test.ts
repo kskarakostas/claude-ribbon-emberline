@@ -138,7 +138,7 @@ test('each state has its colour', async () => {
   expect(parts.map(p => fillOf(p, 'rect', 'row'))).toEqual([WARN, ACCENT, ERROR])
 })
 
-test('a row is a faint tint across the width, its text in the main colour with the model and the time muted', async () => {
+test('a row is a faint tint across the width, its text in the main colour with the model muted and the time a lighter grey', async () => {
   const part = rowParts(agentRowsSvg([run()], 590, 5000).source)[0]!
   const rect = part.match(/^<rect[^>]*>/)![0]
   expect(Number(rect.match(/fill-opacity="([\d.]+)"/)![1])).toBeLessThan(0.3)
@@ -146,7 +146,7 @@ test('a row is a faint tint across the width, its text in the main colour with t
   expect(rect).toMatch(/ rx="\d+"/)
   expect(fillOf(part, 'text', 'desc')).toBe(TEXT)
   expect(fillOf(part, 'text', 'model')).toBe(MUTED)
-  expect(fillOf(part, 'text', 'time')).toBe(MUTED)
+  expect(fillOf(part, 'text', 'time')).toBe(SOFT)
 })
 
 test('a long description is clipped and markup is escaped', async () => {
@@ -348,11 +348,11 @@ test("a session's words", async () => {
   expect(fillOf(source, 'text', 'tail')).toBe(SOFT)
 })
 
-test('what is grey on a row reads on its fill too', async () => {
-  const time = (progress: AgentRun['progress']) => fillOf(agentRowsSvg([session({ progress })], 900, 0).source, 'text', 'time')
-  expect(time({ list: { ...LIST, done: 8 } })).toBe(SOFT)
-  expect(time({ list: { ...LIST, done: 0 } })).toBe(MUTED)
-  expect(time({ tool: 'Bash' })).toBe(MUTED)
+test('the time is the same grey on every row, one that reads on a fill', async () => {
+  const time = (r: AgentRun) => fillOf(agentRowsSvg([r], 900, 0).source, 'text', 'time')
+  for (const done of [0, 3, 8]) expect(time(session({ progress: { list: { ...LIST, done } } }))).toBe(SOFT)
+  expect(time(session())).toBe(SOFT)
+  expect(time(run())).toBe(SOFT)
 })
 
 test("a subagent's row has no fill and no last word", async () => {
