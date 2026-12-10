@@ -608,6 +608,17 @@ test('the end of its turn clears an approval', async ($, on) => {
   expect(waits(seen.list)).toEqual([false])
 })
 
+test('the end of its turn clears the approval of one that runs on', async ($, on) => {
+  on('agent.list', () => ({ value: [{ id: 'a1', status: 'waiting' }] }) as never)
+  const seen = watch(on, { seed: [run('a1', { tool: 'Bash', isWaiting: true })] })
+  const clock = await start($, on)
+  await endTurn($, 'a1')
+  await clock.settle()
+  expect(seen.list[0]?.status).toBe('running')
+  expect(seen.list[0]?.tool).toBe('Bash')
+  expect(waits(seen.list)).toEqual([false])
+})
+
 test('after a reload, the next call puts the row right', async ($, on) => {
   const seen = watch(on, { seed: [run('a1', { tool: 'Bash', isWaiting: true })] })
   const clock = await start($, on)

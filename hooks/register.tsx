@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { addUsage, costOf, endRun, ordered, startRun } from './agents'
+import { addUsage, costOf, endRun, ordered, reconcile, rowsOf, runAtOf, startRun } from './agents'
+import { agentRowsSvg } from './agents-art'
 import { applyPlan, currentOf, doneOf, doneShare, etaMs, FINISH_SHOW_MS, isShown, SLIDE_SHOW_MS, slideFrom, wrapUpPlan } from './plan'
 import { MIN_BAR_PX, MIN_SEG_PX, planBarSvg, segPx } from './plan-art'
 import { LABEL_SYSTEM, parseLabels, unlabelled, withLabels } from './labels'
@@ -765,6 +766,50 @@ const noteFlight = ($: EngineInterface, flights: Flights, agentId: string | unde
   }
 }
 
+/** How long the engine's list of subagents may take when one's turn ends: past it, the subagent ended. PROPOSED. */
+const AGENTS_WAIT_MS = 2_000
+
+/** Whether the engine holds a subagent as waiting on work of its own. False when its list fails or is late. */
+const waitsOnWork = async ($: EngineInterface, id: string): Promise<boolean> => {
+  let timer: { cancel(): void } | undefined
+  const late = new Promise<null>(resolve => {
+    timer = $.clock.after(AGENTS_WAIT_MS, () => resolve(null))
+  })
+  const live = await Promise.race([$.agent.list().catch(() => null), late])
+  timer?.cancel()
+  return Array.isArray(live) && live.some(a => a.id === id && a.status === 'waiting')
+}
+
+/**
+ * A subagent answered: it is done, unless it waits on work of its own, and then only its approval
+ * is over. One that began again while the engine's list was out is left alone.
+ */
+const settleAgent = async ($: EngineInterface, id: string, at: number): Promise<void> => {
+  const isHeld = await waitsOnWork($, id)
+  await update($, agents, list => {
+    if (list.some(a => a.id === id && runAtOf(a) > at)) return list
+    return isHeld ? list.map(a => (a.id === id ? { ...a, isWaiting: false } : a)) : endRun(list, id, 'answer', at)
+  })
+}
+
+/**
+ * Ends the subagents that the engine no longer runs, so that one which never reports its end goes.
+ * Never throws: a list that fails ends nothing.
+ */
+const endLost = async ($: EngineInterface): Promise<void> => {
+  try {
+    const held = await read($, agents)
+    if (!held.some(a => a.status === 'running')) return
+    const now = await $.clock.now() // before the list, so a run that begins while it is out counts as young
+    const live = await $.agent.list()
+    const put = reconcile(held, live, now)
+    if (put.every((a, i) => a === held[i])) return
+    await update($, agents, list => reconcile(list, live, now))
+  } catch {
+    // The next tick tries again.
+  }
+}
+
 /**
  * A call that starts or stops background work changes the row at once, not at the turn's end.
  * The main agent's alone: a subagent's work reaches the row with the next list. Never throws.
@@ -897,6 +942,7 @@ export const register: Register = (on, options) => {
     // Timer first: a failed read or registration must not stop the band ticking.
     $.clock.every(TICK_MS, async () => {
       $.ui.invalidate('ui.render')
+      void endLost($) // not awaited: an engine's list that hangs must not hold up the pings
       try {
         const warnMin = warnMinutesOf((await settingsOf($, options)).warn)
         // First, so a tick that wakes past a sleep judges the gap before anything moves the cache's time.
@@ -1153,7 +1199,10 @@ export const register: Register = (on, options) => {
     if (e.agentId) {
       const at = await $.clock.now()
       const id = e.agentId
-      await update($, agents, list => endRun(list, id, e.reason, at))
+      // Only one that answered may still wait on its own work. Not awaited: the engine's list must not hold
+      // up the turn's end.
+      if (e.reason === 'answer' && (await isCounted($, id))) void settleAgent($, id, at).catch(() => null)
+      else await update($, agents, list => endRun(list, id, e.reason, at))
       return r
     }
     void refreshCr($, crState).catch(() => null)
@@ -1268,6 +1317,8 @@ export const register: Register = (on, options) => {
     const steps = await read($, plan)
     // Something runs: the turn, a subagent or background work. Only then do the bar's dots twinkle.
     const isActive = e.props.isWorking || runningAgents > 0 || bgRuns.length > 0
+    // A subagent waits for an approval: the bar turns amber.
+    const isAsking = crew.some(a => a.status === 'running' && a.isWaiting === true)
     // The list shows while it is open, between turns too, and for a while after it finishes.
     const shown = steps && isShown(steps, now) ? steps : null
     const step = shown ? currentOf(shown) : undefined
@@ -1280,7 +1331,9 @@ export const register: Register = (on, options) => {
     // Where the surface draws and the band has the room, the bar; else the text row.
     const isDrawn = Svg !== null && shown !== null && trackPx >= MIN_BAR_PX && segPx(shown.steps.length, trackPx) >= MIN_SEG_PX
     const toolRuns = await read($, tools)
-    const labelOf = (max: number) => runningLabel(toolRuns, crew, bgRuns, now, max)
+    // A row per subagent, on a wide desktop band; the running label then leaves their count out.
+    const agentRuns = e.surface === 'desktop' && Svg && kindOf(columns) === 'wide' ? rowsOf(crew) : []
+    const labelOf = (max: number) => runningLabel(toolRuns, agentRuns.length > 0 ? [] : crew, bgRuns, now, max)
     // One line: alone the label spans the band; beside a plan step it takes at most a third, and in the
     // text row leaves the step its 12 cells. Short of 12 itself it moves to its own row under the step.
     const third = Math.floor(columns / 3)
@@ -1301,7 +1354,7 @@ export const register: Register = (on, options) => {
         const isFrame = e.surface === 'desktop'
         const from = slideFrom(shown, now)
         // It counts as moving while it slides: a turn ending then would change the source, and the bar would slide again.
-        const b = planBarSvg(shown, trackPx, isActive || from !== undefined, { embed: isFrame, slideFrom: from })
+        const b = planBarSvg(shown, trackPx, isActive || from !== undefined, { embed: isFrame, slideFrom: from, isAsking })
         parts = [
           <Svg key="plan-track" source={b.source} alt={b.alt} width={b.w} height={b.h} isInteractive={isFrame} />,
           <Box key="plan-pct" flexShrink={0}><Text color={MUTED}>{` ${Math.round(doneShare(shown) * 100)}%`}</Text></Box>,
@@ -1347,10 +1400,24 @@ export const register: Register = (on, options) => {
       }
     }
 
+    let agentRows = null
+    if (Svg && agentRuns.length > 0) {
+      const r = agentRowsSvg(agentRuns, Math.floor((columns - 2) * DRAWN_PX), now)
+      // In a Box beside the plan's, with a key of its own, so a new drawing here leaves the bar's frame alone.
+      // The key is the Box's, since a Svg carries none.
+      agentRows = (
+        <Box key="agent-rows" flexDirection="row" paddingX={1}>
+          <Svg source={r.source} alt={r.alt} width={r.w} height={r.h} />
+        </Box>
+      )
+    }
+    // Under the list, or over what else runs.
+    const top = shown ? [planRow, agentRows] : [agentRows, planRow]
+
     if (list.length === 0 && !view) {
       return (
         <Box flexDirection="column">
-          {planRow}
+          {top}
           <Box flexDirection="row" paddingX={1}>
             <Text color={MUTED}>waiting for the first reply</Text>
             <Box flexGrow={1} />
@@ -1837,7 +1904,7 @@ export const register: Register = (on, options) => {
 
     return (
       <Box flexDirection="column">
-        {planRow}
+        {top}
         {rows}
         {card}
       </Box>

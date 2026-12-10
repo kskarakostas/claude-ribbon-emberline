@@ -3,7 +3,7 @@ import type { On, SessionRateLimit } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, Mounted } from 'claude-code/testing'
 
-import { cardSvg, fmtWhen, pricesSvg, ticksSvg, usageColour, USAGE_SCALE } from '../hooks/cache-art'
+import { cardSvg, fmtWhen, pricesSvg, ticksSvg, usageColour, USAGE_SCALE, WARN } from '../hooks/cache-art'
 import { contextPanelSvg } from '../hooks/context-art'
 
 import { applyPlan, etaMs } from '../hooks/plan'
@@ -26,7 +26,7 @@ const TWO = [
 const props = (isWorking: boolean, bodyColumns = 120) =>
   ({ hasSurvey: false, isCollapsed: false, isWorking, maxRows: 8, bodyColumns, scroll: { offset: 0, bodyRows: 8 }, view: {} }) as const
 
-type Options = { tokens?: number; usage?: typeof HIT | null; rateLimits?: SessionRateLimit[]; cost?: number; categories?: object[]; hold?: Promise<void>; toolResult?: (e: { tool: string }) => object }
+type Options = { tokens?: number; usage?: typeof HIT | null; rateLimits?: SessionRateLimit[]; cost?: number; categories?: object[]; hold?: Promise<void>; toolResult?: (e: { tool: string }) => object; agentId?: () => string }
 
 let uses: object[] = []
 const start = async ($: Engine, on: On, o: Options = {}) => {
@@ -81,7 +81,7 @@ const start = async ($: Engine, on: On, o: Options = {}) => {
   on('prompt.submit', (_, e) => ({ text: e.text }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: '' }) as never)
-  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'a1' }) as never)
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: o.agentId?.() ?? 'a1' }) as never)
   on('turn.step', async function* () {
     return {
       turnId: 't',
@@ -971,7 +971,7 @@ test('a subagent call stays off the upper row; the agent count covers it', async
   calls.push(tool($, 'mcp__dd72da63__getJiraIssue', 'a1'))
   await clock.advance(31_000)
 
-  const ui = await band($)
+  const ui = await band($, false, 60)
   expect(await ui.find({ type: 'Text', text: /^1 agent 31s$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Bash|getJiraIssue/ })).toBeUndefined()
   await ui.unmount()
@@ -1808,12 +1808,372 @@ test('running subagents show on the upper row and leave when they end', async ($
 
   await ($.agent.spawn as (e: unknown) => Promise<unknown>)({ prompt: 'x', description: 'Review', subagentType: 'general-purpose', background: true })
   await clock.advance(120_000)
-  const ui = await band($)
+  const ui = await band($, false, 60)
   expect(await ui.find({ type: 'Text', text: /1 agent 2m/ })).toBeDefined()
 
   await end($, 'answer', 'a1')
   expect(await ui.find({ type: 'Text', text: /1 agent/ })).toBeUndefined()
   await ui.unmount()
+})
+
+/** The subagents as drawn, and the Act button's words. */
+const agentRows = async (ui: Found) => {
+  // A Svg carries no key, so its Box does.
+  const box = await ui.find({ key: 'agent-rows' })
+  return box?.children[0] as { type: string; props: Record<string, unknown> } | undefined
+}
+const actOf = async ($: Engine) => {
+  const ui = await band($)
+  const text = (await ui.find({ key: 'agents-toggle' }))?.text
+  await ui.unmount()
+  return text
+}
+const rowsSeen = async ($: Engine) => {
+  const ui = await band($)
+  const isSeen = (await agentRows(ui)) !== undefined
+  await ui.unmount()
+  return isSeen
+}
+
+test('a running subagent has a row on a wide desktop band, and the label drops its count', async ($, on) => {
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  await clock.advance(120_000)
+
+  const ui = await band($, false, 120)
+  const rows = await agentRows(ui)
+  expect(rows?.type).toBe('Svg')
+  expect(String(rows?.props.alt)).toContain('Review')
+  expect(rows?.props.isInteractive).toBeFalsy()
+  expect(Math.abs(Number(rows?.props.width) - 118 * 7.85)).toBeLessThanOrEqual(1)
+  expect(await ui.find({ type: 'Text', text: /1 agent/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('where no rows show, the count stays', async ($, on) => {
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  await clock.advance(120_000)
+
+  for (const [surface, columns] of [['desktop', 60], ['desktop', 77], ['terminal', 120], ['mobile', 120]] as const) {
+    const ui = await $.ui.mount({ plugin: 'emberline', surface, component: 'AbovePrompt', props: props(false, columns) })
+    expect(await agentRows(ui)).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /1 agent 2m/ })).toBeDefined()
+    await ui.unmount()
+  }
+  const ui = await band($, false, 78)
+  expect(await agentRows(ui)).toBeDefined()
+  await ui.unmount()
+})
+
+test('the rows go when the last subagent ends', async ($, on) => {
+  let n = 0
+  const { clock } = await start($, on, { agentId: () => `a${++n}` })
+  await reply($)
+  await spawnOne($)
+  await spawnOne($)
+  await clock.advance(1_000)
+  await end($, 'answer', 'a1')
+  await clock.settle()
+
+  const ui = await band($)
+  expect(String((await agentRows(ui))?.props.alt)).toContain('Done')
+  await end($, 'answer', 'a2')
+  await clock.settle()
+  expect(await agentRows(ui)).toBeUndefined()
+  expect((await ui.find({ key: 'agents-toggle' }))?.text).toBe('Act 0·0')
+  await ui.unmount()
+})
+
+test('the rows come under the title row, and first with no list', async ($, on) => {
+  await start($, on)
+  await reply($)
+  await stop($, [SHELL])
+  await spawnOne($)
+  const order = async () => {
+    const ui = await band($)
+    const all = await ui.findAll({})
+    const places = [
+      all.findIndex(x => x.key === 'plan-title-row'),
+      all.findIndex(x => x.key === 'agent-rows'),
+      all.findIndex(x => x.type === 'Text' && /^Run the test suite/.test(x.text)),
+      all.findIndex(x => x.key === 'row'),
+    ]
+    await ui.unmount()
+    return places
+  }
+  const [none, first, label, ribbon] = await order()
+  expect(none).toBe(-1)
+  expect(first).toBeGreaterThan(-1)
+  expect(label).toBeGreaterThan(first!)
+  expect(ribbon).toBeGreaterThan(label!)
+
+  await say($, { items: ITEMS, scope: 'first_task' })
+  const [title, rows, inTitle, below] = await order()
+  expect(title).toBeGreaterThan(-1)
+  expect(inTitle).toBeGreaterThan(title!)
+  expect(rows).toBeGreaterThan(inTitle!)
+  expect(below).toBeGreaterThan(rows!)
+})
+
+test('the rows show before the first reply too', async ($, on) => {
+  await start($, on)
+  await spawnOne($)
+
+  const ui = await band($)
+  expect(await ui.find({ type: 'Text', text: 'waiting for the first reply' })).toBeDefined()
+  expect(String((await agentRows(ui))?.props.alt)).toContain('Review')
+  await ui.unmount()
+})
+
+/** Where the bar sits: each element on the way down to it, by key, or by place where it has none. */
+const pathToBar = async (ui: Found): Promise<string[]> => {
+  type Node = { type: string; props: Record<string, unknown>; children: unknown[] }
+  const down = (x: Node): string[] | null => {
+    if (String(x.props.source).includes('class="seg')) return []
+    for (const [i, c] of x.children.entries()) {
+      if (typeof c !== 'object' || c === null) continue
+      const rest = down(c as Node)
+      if (rest) return [`${(c as Node).type} ${(c as Node).props.key ?? i}`, ...rest]
+    }
+    return null
+  }
+  return down((await ui.findAll({}))[0] as Node) ?? []
+}
+
+test('the bar keeps its drawing and its place as the rows come, change and go', async ($, on) => {
+  let release = () => {}
+  const hold = new Promise<void>(r => { release = r })
+  const { clock } = await start($, on, { hold })
+  await reply($)
+  await say($, { items: ITEMS, scope: 'first_task' })
+
+  const ui = await band($, true)
+  const seen = async () => ({ source: (await planBar(ui))?.props.source, path: await pathToBar(ui), rows: (await agentRows(ui))?.props.source })
+  const before = await seen()
+  expect(before.path).toEqual(['Box plan-stack', 'Box plan', 'Svg 0'])
+  await spawnOne($)
+  const started = await seen()
+  const call = tool($, 'Bash', 'a1')
+  await clock.settle()
+  const called = await seen()
+  expect([before.rows === undefined, started.rows === called.rows]).toEqual([true, false])
+  await end($, 'aborted', 'a1')
+  const after = await seen()
+  expect(after.rows).toBeUndefined()
+  for (const now of [started, called, after]) expect([now.source, now.path]).toEqual([before.source, before.path])
+  await ui.unmount()
+  release()
+  await call
+})
+
+test('an approval turns the bar amber', async ($, on) => {
+  on('classic.Notification', () => ({}) as never)
+  let refuse = (_: object) => {}
+  on('tool.check', () => new Promise(answer => { refuse = answer }) as never)
+  const { clock } = await start($, on)
+  await reply($)
+  await say($, { items: ITEMS, scope: 'first_task' })
+  await spawnOne($)
+  const call = tool($, 'Bash', 'a1')
+  await clock.settle()
+
+  // Wide, with the rows, and narrow, without.
+  const look = async () => {
+    const seen: object[] = []
+    for (const columns of [120, 60]) {
+      const ui = await band($, true, columns)
+      const source = String((await planBar(ui))?.props.source)
+      seen.push({ isAmber: source.includes(WARN), isAsking: source.includes('>? 1/2') })
+      await ui.unmount()
+    }
+    return seen
+  }
+  const PLAIN = { isAmber: false, isAsking: false }
+  const AMBER = { isAmber: true, isAsking: true }
+  expect(await look()).toEqual([PLAIN, PLAIN])
+  await ($.classic.Notification as (e: unknown) => Promise<unknown>)({ message: 'x', notification_type: 'permission_prompt' })
+  await clock.settle()
+  expect(await look()).toEqual([AMBER, AMBER])
+  refuse({ decision: 'deny', reason: 'no' })
+  await call
+  await clock.settle()
+  expect(await look()).toEqual([PLAIN, PLAIN])
+})
+
+test('a subagent that ended turns no bar amber, though its row still says it waits', async ($, on) => {
+  const held = { id: 'a1', description: 'd', model: MODEL, status: 'done', startedAt: 0, endedAt: 1, isWaiting: true, tokens: 0, costUsd: 0 }
+  on('state.get', (_, e, next) => (e.plugin === 'emberline' && e.key === 'agents' ? ({ value: { value: [held], version: 0 } } as never) : next(e)))
+  await start($, on)
+  await say($, { items: ITEMS, scope: 'first_task' })
+
+  const ui = await band($, true)
+  expect(await planBar(ui)).toBeDefined()
+  expect(String((await planBar(ui))?.props.source)).not.toContain(WARN)
+  await ui.unmount()
+})
+
+test('the ribbon row is unchanged by the rows', async ($, on) => {
+  await start($, on, { rateLimits: TWO as SessionRateLimit[] })
+  await reply($)
+  const looks = async () => {
+    const texts: string[] = []
+    for (const columns of [140, 90, 40]) {
+      const ui = await band($, false, columns)
+      // The Act button's count is meant to change.
+      for (const key of ['row', 'cache']) texts.push(((await ui.find({ key }))?.text ?? '').replace('1·0', '0·0'))
+      await ui.unmount()
+    }
+    return texts
+  }
+  const without = await looks()
+  expect(without.filter(text => text.includes('64%')).length).toBe(3)
+  await spawnOne($)
+  for (const columns of [140, 90]) {
+    const ui = await band($, false, columns)
+    expect(await agentRows(ui)).toBeDefined()
+    await ui.unmount()
+  }
+  expect(await looks()).toEqual(without)
+})
+
+/** One of the engine's own list of subagents. */
+const listed = (id: string, status: string) => ({ id, status, description: 'd', type: 'general-purpose', kind: 'local_agent' })
+/** The engine's list, and how often it was asked for. */
+const listing = (on: On, answer: () => object[] | Promise<object[]>) => {
+  const asked = { count: 0 }
+  on('agent.list', async () => {
+    asked.count++
+    return { value: await answer() } as never
+  })
+  return asked
+}
+
+test('a subagent that waits on its own work still runs', async ($, on) => {
+  listing(on, () => [listed('a1', 'waiting')])
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  await end($, 'answer', 'a1')
+  await clock.advance(60_000) // a tick leaves it too
+  expect(await actOf($)).toBe('Act 1·0')
+  expect(await rowsSeen($)).toBe(true)
+
+  await end($, 'aborted', 'a1')
+  expect(await actOf($)).toBe('Act 0·0')
+})
+
+test('a subagent the engine does not call waiting ends with its turn', async ($, on) => {
+  let status = 'running'
+  listing(on, () => (status === '' ? [] : [listed('a1', status), listed('a2', 'waiting')]))
+  const { clock } = await start($, on)
+  await reply($)
+  for (status of ['running', 'completed', '']) {
+    await spawnOne($)
+    await end($, 'answer', 'a1')
+    await clock.settle()
+    expect(await actOf($)).toBe('Act 0·0')
+    await clock.advance(1_000)
+  }
+})
+
+test('a subagent that runs no more is not asked about: one not held, or one whose turn was cut short', async ($, on) => {
+  const asked = listing(on, () => [listed('a1', 'waiting')])
+  const { clock } = await start($, on)
+  await reply($)
+  await end($, 'answer', 'stranger')
+  for (const reason of ['aborted', 'refusal', 'error']) {
+    await spawnOne($)
+    await end($, reason, 'a1')
+    await clock.advance(1_000)
+  }
+  expect(await actOf($)).toBe('Act 0·0')
+  expect(asked.count).toBe(0)
+})
+
+test('a list that fails ends a subagent with its turn, as ever', async ($, on) => {
+  listing(on, () => Promise.reject(new Error('no list')))
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  await end($, 'answer', 'a1')
+  await clock.settle()
+  expect(await actOf($)).toBe('Act 0·0')
+})
+
+test('a list that hangs holds up no turn, and the subagent still ends', async ($, on) => {
+  listing(on, () => new Promise(() => {}))
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  expect(await end($, 'answer', 'a1')).toEqual({ text: '' }) // with the clock standing still
+  await clock.advance(5_000)
+  expect(await actOf($)).toBe('Act 0·0')
+})
+
+test('a subagent resumed while its list is out runs on', async ($, on) => {
+  listing(on, () => new Promise(() => {}))
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  await end($, 'answer', 'a1')
+  await clock.advance(1)
+  await spawnOne($)
+  await clock.advance(5_000)
+  expect(await actOf($)).toBe('Act 1·0')
+})
+
+test('one that never reports its end goes on a tick', async ($, on) => {
+  listing(on, () => [])
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  expect(await actOf($)).toBe('Act 1·0')
+  await clock.advance(60_000)
+  expect(await actOf($)).toBe('Act 0·0')
+  expect(await rowsSeen($)).toBe(false)
+})
+
+test('a failed list ends nothing', async ($, on) => {
+  const asked = listing(on, () => Promise.reject(new Error('no list')))
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  await clock.advance(60_000)
+  expect(asked.count).toBeGreaterThan(0)
+  expect(await actOf($)).toBe('Act 1·0')
+  expect(await rowsSeen($)).toBe(true)
+})
+
+test('a tick asks for the list only while a subagent runs, and one that hangs holds up nothing else on it', async ($, on) => {
+  const asked = listing(on, () => new Promise(() => {}))
+  const { clock, sent } = await start($, on)
+  await reply($)
+  await clock.advance(60_000)
+  expect(asked.count).toBe(0)
+  await spawnOne($)
+  await clock.advance(51 * MIN)
+  expect(asked.count).toBeGreaterThan(0)
+  expect(sent.length).toBe(1) // the warning before the cache goes cold
+})
+
+test('a tick that finds nothing ended writes nothing', async ($, on) => {
+  let writes = 0
+  on('state.set', (_, e, next) => {
+    if (e.plugin === 'emberline' && e.key === 'agents') writes++
+    return next(e)
+  })
+  const asked = listing(on, () => [listed('a1', 'running')])
+  const { clock } = await start($, on)
+  await reply($)
+  await spawnOne($)
+  const before = writes
+  expect(before).toBeGreaterThan(0)
+  await clock.advance(120_000)
+  expect(asked.count).toBeGreaterThan(1)
+  expect(writes).toBe(before)
 })
 
 test('the card marks its own column as an estimate for a version the price table does not list', async () => {

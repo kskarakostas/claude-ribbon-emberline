@@ -164,7 +164,7 @@ Amended 2026-12-10: the approval comes from Claude Code's notification and not f
 - Consumes: `rowsOf`, `reconcile` (Task 1); `agentRowsSvg` (Task 2); `isWaiting` (Task 3); `planBarSvg`'s `isAsking` option (release 1).
 - Produces: the element key `agent-rows`.
 
-- [ ] **Step 1: Write and update the tests.** New:
+- [x] **Step 1: Write and update the tests.** New:
   - `a running subagent has a row on a wide desktop band, and the label drops its count`: at 120 cells `agent-rows` exists with the description in its `alt`, and no text matches `/1 agent/`.
   - `where no rows show, the count stays`: at 60 cells on the desktop, and on the terminal and the mobile app at 120: no `agent-rows`, and `/1 agent/` is there.
   - `the rows go when the last subagent ends`.
@@ -178,13 +178,13 @@ Amended 2026-12-10: the approval comes from Claude Code's notification and not f
 
   Updated to 60 cells, where the count still shows: `a subagent call stays off the upper row; the agent count covers it` and `running subagents show on the upper row and leave when they end`.
 
-- [ ] **Step 2: Run them to see them fail.**
+- [x] **Step 2: Run them to see them fail.**
 
-- [ ] **Step 3: Implement.** The rows' width is `(columns - 2) * DRAWN_PX`. With a list: plan rows, then subagent rows; without one: subagent rows, then the running label. Both `return`s of the render place them. On the tick, only while one runs, in a `try` of its own: `$.agent.list()`, then `reconcile`; a rejection skips it. In `turn.complete`, one the list calls `waiting` keeps running.
+- [x] **Step 3: Implement.** The rows' width is `(columns - 2) * DRAWN_PX`. With a list: plan rows, then subagent rows; without one: subagent rows, then the running label. Both `return`s of the render place them. On the tick, only while one runs, in a `try` of its own: `$.agent.list()`, then `reconcile`; a rejection skips it. In `turn.complete`, one the list calls `waiting` keeps running.
 
-- [ ] **Step 4: Run the tests.** All pass; `validate` still lists 41.
+- [x] **Step 4: Run the tests.** All pass; `validate` still lists 41.
 
-- [ ] **Step 5: Commit** "Subagent rows on the band, and an amber bar while one waits for an approval".
+- [x] **Step 5: Commit** "Subagent rows on the band, and an amber bar while one waits for an approval".
 
 ---
 
