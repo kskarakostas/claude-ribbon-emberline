@@ -109,38 +109,42 @@ Each row is `<rect class="row">` then its dot and texts; the last line, when the
 
 **Files:**
 - Create: `hooks/flights.ts`
-- Modify: `hooks/register.tsx` (`tool.call`, `turn.complete`; new `tool.run` and `classic.PermissionRequest` handlers)
+- Modify: `hooks/register.tsx` (`tool.call`, `turn.complete`; new `tool.run` and `session.state` handlers)
 - Test: `tests/agents.test.ts`
 
 **Interfaces:**
 - Consumes: `AgentRun.tool` and `isWaiting` (Task 1).
-- Produces, in `hooks/flights.ts`: `newFlights()` returning
-  - `start(callId: string, agentId: string, tool: string): void`
-  - `ask(agentId: string, tool: string): void`: marks that subagent's oldest call of that tool not yet marked; does nothing when there is none.
-  - `settle(callId: string): void`: the call was allowed, so it no longer asks.
+- Produces, in `hooks/flights.ts`: `newFlights()` returning (amended 2026-12-10: no `classic.PermissionRequest` hook, see the spec)
+  - `start(callId: string, agentId: string | undefined, tool: string): void`; no `agentId` is the main session
+  - `allow(callId: string): void`: the call was allowed, so it holds no prompt.
   - `end(callId: string): void`
   - `clear(agentId: string): void`
-  - `isAsking(agentId: string): boolean`
+  - `setPrompt(isOpen: boolean): void`: whether the session waits on a permission prompt.
+  - `toolOf(agentId: string): string | undefined`: the tool this subagent last started, until `clear`.
+  - `isAsking(agentId: string): boolean`: a prompt is open, this subagent has a call not yet allowed, and the main session has none.
 
 - [x] **Step 1: Write the failing tests.** On `newFlights` alone:
-  - `an approval belongs to its own call`: calls 1 (`Bash`) and 2 (`Read`) of A; `ask(A, 'Bash')`; `end(2)` leaves A asking; `settle(1)` ends it.
-  - `two open prompts need two answers`: two `Bash` calls, two asks; after `settle` of one A still asks, after both it does not.
-  - `a refusal ends it`: `ask` then `end` of that call.
-  - `an ask for a tool that is not running changes nothing`, and `clear` empties one subagent's calls and not another's.
+  - `a subagent asks while a prompt is open and its call is not allowed`: each of the three conditions, taken away in turn.
+  - `a call of the main session that is held takes the prompt for itself`: with the main session's call held too, the subagent does not ask; once that call is allowed or ends, it does.
+  - `an allowed call leaves another held call asking`: two calls of A, one allowed.
+  - `two held subagents both ask, and each stops on its own`.
+  - `clear` empties one subagent's calls and not another's; `toolOf` is the last started, even after its call ends.
 
   Band level, with a spawned `a1`:
-  - `a subagent's call names its tool`: a held `Bash` call by `a1` sets its `tool` to `Bash`, and it stays after the call ends.
-  - `an approval shows and goes when the call is allowed`: a `classic.PermissionRequest` for `a1` with no decision beneath sets `isWaiting`; the `tool.run` of that call clears it.
-  - `a decision made by a hook beneath raises nothing`: `classic.PermissionRequest` answered with a decision leaves `isWaiting` unset.
+  - `a subagent's call names its tool`, and it stays after the call ends; of two parallel calls the later one's name stands.
+  - `an approval shows and goes when the call is allowed`: a held call and `session.state` `waiting` on `permission prompt` set `isWaiting`; its `tool.run` clears it.
+  - `an approval goes when the call is refused`, and `when the session no longer waits`.
+  - `a prompt that is not a permission prompt raises nothing`: `waiting` on `input needed`.
+  - `a prompt of the main session's raises nothing`.
   - `the end of its turn clears an approval`: with none in flight after a reload (set `isWaiting` in the stored list), `turn.complete` clears it.
-  - `an unknown subagent, or the main session, changes nothing`: neither an `agent_id` not in the list nor none at all.
-  - `the calls pass through`: each handler returns what `next` returned.
+  - `an unknown subagent changes nothing`.
+  - `the calls pass through`: each handler returns what `next` returned, and a `next` that rejects rejects the call with the same error, with the flight ended.
 
   Read the atoms through the Running panel or a stored-list helper like `seedPlan` in `tests/regressions.test.ts`.
 
 - [x] **Step 2: Run them to see them fail.**
 
-- [x] **Step 3: Implement.** In `tool.call`, a counted subagent's call starts a flight under `e.tool_use_id` (a counter of its own where absent), sets `tool` once at its start, and ends the flight in a `finally`. `isWaiting` is written only when it changes. In `classic.PermissionRequest`, run `next(e)` first and ask only when its answer has no `decision`. Each piece of bookkeeping sits in its own `try`.
+- [x] **Step 3: Implement.** In `tool.call`, a counted subagent's call starts a flight under `e.tool_use_id` (a counter of its own where absent), sets `tool` once at its start, and ends the flight in a `finally`. `isWaiting` is written only when it changes. `session.state` sets the prompt and passes on. After any of these changes every row whose `isWaiting` differs is put right in one write. Each piece of bookkeeping sits in its own `try`.
 
 - [x] **Step 4: Run the tests.** All pass; `validate` lists no new item.
 
