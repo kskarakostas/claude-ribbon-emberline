@@ -93,9 +93,10 @@ test('a step adds up the agent tokens and cost', async ($, on) => {
 })
 
 test('a finished agent shows as done', async ($, on) => {
-  await start($, on)
+  const clock = await start($, on)
   await spawn($)
   await ($.turn.complete as (e: unknown) => Promise<unknown>)({ agentId: 'a1', reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false, turnId: 't' })
+  await clock.settle() // a subagent that answered is ended just after its hook returns, not before
 
   const ui = await pane($)
   expect(await ui.find({ text: /✔/ })).toBeDefined()
@@ -659,6 +660,7 @@ test('a turn that ends with a prompt open leaves nothing for the next run', asyn
   await clock.settle()
   expect(waits(seen.list)).toEqual([true])
   await endTurn($, 'a1')
+  await clock.settle()
   await spawn($)
   await clock.settle()
   expect(seen.list[0]?.status).toBe('running')

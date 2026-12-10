@@ -52,7 +52,7 @@ export type AgentRun = {
   startedAt: number
   runAt?: number
   endedAt?: number
-  /** The tool it is calling now. */
+  /** The tool it last started; it stays when that call has ended. */
   tool?: string
   /** It waits for an approval. */
   isWaiting?: boolean

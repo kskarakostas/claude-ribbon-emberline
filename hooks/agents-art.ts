@@ -58,6 +58,12 @@ const colourOf = (run: AgentRun): string => (run.status === 'running' && run.isW
 /** One line: titles are model-written, so a break or a tab in one must not stand in for a space of its own width. */
 const plain = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
+// The types promise both as strings; a list stored by another version, or an engine that breaks its word, may hold neither.
+/** What the run is for, one line; empty when it has none. */
+const descOf = (run: AgentRun): string => plain(run.description ?? '')
+/** The model's name; empty when it has none. */
+const modelOf = (run: AgentRun): string => modelName(run.model ?? '')
+
 /** The text cut to fit in `max` px and ended with `…`; empty when not even the dots fit. */
 const clip = (text: string, max: number): string => {
   if (textPx(text, FONT) <= max) return text
@@ -72,6 +78,9 @@ const clip = (text: string, max: number): string => {
   }
   return `${kept.trimEnd()}…`
 }
+
+/** How far a text and its gap push the next one on; nothing for a text that is not there. */
+const taken = (text: string): number => (text === '' ? 0 : textPx(text, FONT) + GAP)
 
 /** How long it has run, from this run's start to its end or now. */
 const timeOf = (run: AgentRun, now: number): string => fmtSpan(Math.max(0, (run.endedAt ?? now) - runAtOf(run)))
@@ -90,14 +99,14 @@ const rowSvg = (run: AgentRun, y: number, widthPx: number, now: number): string 
   const time = timeOf(run, now)
   // What the three texts and the gaps between them may take, up to a gap short of the time.
   const room = widthPx - PAD - textPx(time, FONT) - GAP - TEXT_X
-  const desc = plain(run.description)
+  const desc = descOf(run)
   // The description keeps its room first; the model and the state word share the rest, each clipped to its part.
   const tail = Math.max(0, room - Math.min(textPx(desc, FONT), DESC_KEEP_PX) - 2 * GAP)
-  const model = clip(modelName(run.model), Math.min(MODEL_MAX_PX, tail))
+  const model = clip(modelOf(run), Math.min(MODEL_MAX_PX, tail))
   const state = clip(stateWord(run), Math.min(STATE_MAX_PX, tail - textPx(model, FONT)))
   const descShown = clip(desc, room - textPx(model, FONT) - textPx(state, FONT) - 2 * GAP)
-  const modelX = TEXT_X + textPx(descShown, FONT) + GAP
-  const stateX = modelX + textPx(model, FONT) + GAP
+  const modelX = TEXT_X + taken(descShown)
+  const stateX = modelX + taken(model)
   const base = y + ROW_H / 2 + FONT * 0.36
   return (
     `<rect class="row" x="0" y="${y}" width="${widthPx}" height="${ROW_H}" rx="${RADIUS}" fill="${colour}" fill-opacity="${TINT}"/>` +
@@ -127,7 +136,7 @@ export const agentRowsSvg = (rows: readonly AgentRun[], widthPx: number, now: nu
         label('more', TEXT_X, restY + ROW_H / 2 + FONT * 0.36, MUTED, restOf(hidden))
       : '')
 
-  const said = shown.map(r => [plain(r.description), modelName(r.model), stateWord(r), timeOf(r, now)].filter(Boolean).join(', '))
+  const said = shown.map(r => [descOf(r), modelOf(r), stateWord(r), timeOf(r, now)].filter(Boolean).join(', '))
   const alt = `Subagents: ${(hidden.length > 0 ? [...said, restOf(hidden)] : said).join('; ')}`
   return { source: svgDoc(widthPx, h, g, true, false), w: widthPx, h, alt }
 }

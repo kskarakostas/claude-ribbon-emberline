@@ -365,12 +365,13 @@ test('a cache already cold does not warn', async ($, on) => {
 })
 
 test('a resumed agent keeps its tokens and start time', async ($, on) => {
-  await start($, on)
+  const { clock } = await start($, on)
   const spawn = (resume?: object) =>
     $.agent.spawn({ tool_use_id: 't1', prompt: 'p', description: 'Verify', subagentType: 'general-purpose', resume } as never)
   await spawn()
   await step($, 'a1')
   await end($, 'answer', 'a1')
+  await clock.settle()
   await spawn({ agentId: 'a1' })
 
   const ui = await $.ui.mount({

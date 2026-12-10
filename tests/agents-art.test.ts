@@ -255,6 +255,23 @@ test('the alt reads the rows out', async () => {
   expect(agentRowsSvg(many(12), 590, 0).alt.endsWith('; 9 more')).toBe(true)
 })
 
+test('a run with no description or model still draws its row, and leaves out what is not there', async () => {
+  // The types promise strings; a list stored by another version, or an engine that breaks its word, may not hold them.
+  const cast = (over: object) => run(over as Partial<AgentRun>)
+  const bare = agentRowsSvg([cast({ description: undefined, model: undefined })], 590, 120_000)
+  expect(count(bare.source, 'row')).toBe(1)
+  expect(bare.source).not.toContain('undefined')
+  expect(bare.alt).not.toContain('undefined')
+  expect(bare.alt).toBe('Subagents: Starting, 2m')
+  expect(count(bare.source, 'desc') + count(bare.source, 'model')).toBe(0)
+  // The state word starts where the description does, with no gap kept for the two texts that are not there.
+  expect(only(bare.source, 'state').x).toBe(only(agentRowsSvg([run()], 590, 0).source, 'desc').x)
+
+  const noModel = agentRowsSvg([cast({ model: undefined })], 590, 0).source
+  const [desc, state] = [only(noModel, 'desc'), only(noModel, 'state')]
+  expect(Math.abs(state.x - (desc.x + textPx(desc.text, 12) + 12))).toBeLessThanOrEqual(0.02)
+})
+
 test('the same rows draw the same source', async () => {
   const rows = [run({ tool: 'Bash' }), run({ isWaiting: true })]
   expect(agentRowsSvg(rows, 590, 90_000).source).toBe(agentRowsSvg(rows, 590, 90_000).source)
