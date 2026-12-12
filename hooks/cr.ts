@@ -5,6 +5,13 @@ import type { CrFields, CrForm, CrParked, CrRelay, CrView } from '../types'
 
 /** Where the Control Room ledger lives under the home folder. */
 export const CR_LEDGER_REL = '/.claude/skills/cr-park/scripts/ledger.py'
+/** Where Control Room's Google Tasks script lives under the home folder. */
+export const CR_GTASK_REL = '/.claude/skills/cr-task/scripts/gtask.py'
+/**
+ * How long one task add may run before it is killed: above the script's own worst case (three requests of
+ * at most 20 s each, plus a token refresh), so it reports its own failures. A kill still reads as unconfirmed.
+ */
+export const GTASK_TIMEOUT_MS = 90_000
 /** How often the view is read again, as the Control Room pane does. */
 export const CR_REFRESH_MS = 300_000
 export const EMPTY_FIELDS: CrFields = { who: '', what: '', when: '', mode: 'remind', text: '', close: '', folder: '' }
@@ -14,6 +21,8 @@ const TITLE_MAX = 60
 /** A park or note with no time of its own wakes here: 09:00, as the skills do for a bare weekday. */
 const DEFAULT_HOUR = 9
 const FIRE_MESSAGE = 'The wake time you set when parking has come.'
+const DUE_FORMS = 'When must be today, tomorrow, a weekday (Tue) or YYYY-MM-DD; a time after it is dropped'
+const UNCONFIRMED_TAIL = 'the task may have been added: check Inbox before adding it again'
 const WHEN_FORMS =
   'When must be HH:MM, tomorrow HH:MM, a weekday with HH:MM (Tue 09:00) or YYYY-MM-DD HH:MM; a weekday or tomorrow alone means 09:00'
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
@@ -75,6 +84,37 @@ export const parseWhen = (text: string, nowMs: number): { wakeAt: string | null 
     if (target.getFullYear() !== year || target.getMonth() !== month - 1 || target.getDate() !== day) return error
   }
   return { wakeAt: isoLocal(target) }
+}
+
+/** A local calendar day as `YYYY-MM-DD`. */
+const ymd = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+
+/**
+ * Reads the When field of a task as a local day, since Google Tasks keeps a date and no time. Empty means
+ * no due date. `today`, `tomorrow`, a weekday (its next occurrence; the weekday it is today means next
+ * week) or `YYYY-MM-DD`, each with an optional `HH:MM` after it that is checked and dropped. A day before
+ * today is refused.
+ */
+export const parseDue = (text: string, nowMs: number): { due: string | null } | { error: string } => {
+  const tokens = text.toLowerCase().split(/\s+/).filter(t => t !== '')
+  if (tokens.length === 0) return { due: null }
+  const error = { error: DUE_FORMS }
+  const clock = tokens.length === 2 ? CLOCK.exec(tokens[1]!) : null
+  if (tokens.length > 2 || (tokens.length === 2 && (clock === null || Number(clock[1]) > 23 || Number(clock[2]) > 59))) return error
+  const head = tokens[0]!
+  const now = new Date(nowMs)
+  const on = (days: number): Date => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days)
+  if (head === 'today') return { due: ymd(on(0)) }
+  if (head === 'tomorrow') return { due: ymd(on(1)) }
+  if (dayIndex(head) >= 0) return { due: ymd(on((dayIndex(head) - now.getDay() + 7) % 7 || 7)) }
+  const date = DATE.exec(head)
+  if (date === null) return error
+  const [year, month, day] = [Number(date[1]), Number(date[2]), Number(date[3])]
+  const target = new Date(year, month - 1, day)
+  // A date that does not exist (30 Feb) rolls over into the next month: refuse it instead.
+  if (target.getFullYear() !== year || target.getMonth() !== month - 1 || target.getDate() !== day) return error
+  if (target.getTime() < on(0).getTime()) return { error: `When ${head} is in the past` }
+  return { due: head }
 }
 
 /** A stored time as the person reads it, local: `Tue 24 Nov 09:00`. Text that is not a time comes back as it was. */
@@ -140,6 +180,12 @@ export const notePayload = (f: CrFields, wakeAt: string | null): Record<string, 
   }
 }
 
+/** What `gtask.py add --json` takes: the text as the title, the due day only when set. */
+export const taskPayload = (f: CrFields, due: string | null): { title: string; due?: string } => ({
+  title: f.text.trim(),
+  ...(due !== null ? { due } : {}),
+})
+
 /** The arguments of `/cr-handoff`: the text, the time as typed, and the folder only when it is not the session's own. */
 export const handoffArgs = (f: CrFields, sessionFolder: string): string => {
   const when = f.when.trim()
@@ -178,6 +224,38 @@ export const ledgerOutcome = (r: { exitCode: number; stdout: string; stderr: str
   if (out !== null && isText(out.error) && out.error !== '') return { error: out.error }
   if (r.exitCode === 0 && out !== null) return { item: out }
   return { error: firstLine(r.stderr) || (r.exitCode === 0 ? 'the ledger did not answer with JSON' : `the ledger exited with code ${r.exitCode}`) }
+}
+
+/** The list an add without a `list` goes to, as the script reports it. */
+const TASK_LIST = 'Inbox'
+/** A stored task as the script reports it: the title, the list it went to, and the due day or null. */
+export type TaskItem = { title: string; list: string; due: string | null }
+
+const lastLine = (text: string): string => text.split('\n').map(l => l.trim()).filter(l => l !== '').at(-1) ?? ''
+
+/** An unconfirmed add in words: the reason, then what to do before adding it again. */
+export const taskUnconfirmed = (why: string): string => `${why}; ${UNCONFIRMED_TAIL}`
+
+/**
+ * What a task add came to. Stored: exit 0 with a JSON object. Refused, so nothing was added: a JSON error,
+ * or a malformed command line (exit 2, before any request). Unconfirmed, so the task may exist: an error in
+ * which the script says so, and anything else (a crash or an answer that is not JSON), since the insert
+ * may have gone through before it.
+ */
+export const taskOutcome = (r: { exitCode: number; stdout: string; stderr: string }): { task: TaskItem } | { error: string } | { unconfirmed: string } => {
+  const out = asObject(r.stdout)
+  if (out !== null && isText(out.error) && out.error !== '') return out.error.includes('may have been added') ? { unconfirmed: out.error } : { error: out.error }
+  if (r.exitCode === 0 && out !== null) return { task: { title: isText(out.title) ? out.title : '', list: isText(out.list) && out.list !== '' ? out.list : TASK_LIST, due: isText(out.due) ? out.due : null } }
+  const why = lastLine(r.stderr) || (r.exitCode === 0 ? 'gtask.py did not answer with JSON' : `gtask.py exited with code ${r.exitCode}`)
+  return r.exitCode === 2 ? { error: why } : { unconfirmed: taskUnconfirmed(why) }
+}
+
+/** A stored task as a toast: `Task added to Inbox: call Maria, due Tue 24 Nov`, or `..., no due date`. */
+export const taskText = (task: TaskItem): string => {
+  const d = task.due === null ? null : DATE.exec(task.due)
+  const day = d ? new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3])) : null
+  const when = day ? `due ${DAY_NAMES[day.getDay()]} ${day.getDate()} ${MONTH_NAMES[day.getMonth()]}` : 'no due date'
+  return `Task added to ${task.list}: ${noteTitle(task.title)}, ${when}`
 }
 
 /**

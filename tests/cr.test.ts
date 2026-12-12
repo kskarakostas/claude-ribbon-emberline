@@ -2,20 +2,27 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   badgeText,
+  CR_GTASK_REL,
   CR_LEDGER_REL,
   CR_REFRESH_MS,
   EMPTY_FIELDS,
   fmtWake,
   freshParkArgs,
+  GTASK_TIMEOUT_MS,
   handoffArgs,
   ledgerOutcome,
   missingField,
   noteTitle,
   notePayload,
   parkPayload,
+  parseDue,
   parseWhen,
   relayWord,
   statusLine,
+  taskOutcome,
+  taskPayload,
+  taskText,
+  taskUnconfirmed,
   toCrView,
 } from '../hooks/cr'
 import type { CrFields, CrView } from '../types'
@@ -518,4 +525,109 @@ test('no dashes or middle dots in any produced text', async () => {
   for (const status of ['fired', 'due', 'review_due']) add(statusLine({ ...view, parked: { ...view.parked!, status } }))
   expect(texts.length).toBeGreaterThan(40)
   for (const text of texts) expect(text).not.toMatch(BAD_PUNCTUATION)
+})
+
+// The Task button: a Google Task in Inbox through Control Room's gtask.py. NOW is Sunday 22 Nov 2026.
+
+const TASK_ITEM = { id: 'g1', title: 'call Maria', list: 'Inbox', due: '2026-11-24' }
+const run = (exitCode: number, stdout: string, stderr = '') => ({ exitCode, stdout, stderr })
+const MAYBE = 'the insert was not confirmed (ReadTimeout): the task may have been added; check Inbox before retrying'
+const DUE_FORMS = /^When must be today, tomorrow, a weekday \(Tue\) or YYYY-MM-DD/
+
+test('task: the script path and the run time limit', async () => {
+  expect(CR_GTASK_REL).toBe('/.claude/skills/cr-task/scripts/gtask.py')
+  expect(GTASK_TIMEOUT_MS).toBe(90_000)
+})
+
+test('parseDue: empty is no due date', async () => {
+  expect(parseDue('', NOW)).toEqual({ due: null })
+  expect(parseDue('   ', NOW)).toEqual({ due: null })
+})
+
+test('parseDue: today, tomorrow, weekdays and dates as local days', async () => {
+  const cases: [string, string][] = [
+    ['today', '2026-11-22'],
+    ['Tomorrow', '2026-11-23'],
+    ['Tue', '2026-11-24'],
+    ['tuesday', '2026-11-24'],
+    ['TUE 09:00', '2026-11-24'],
+    ['tomorrow 23:59', '2026-11-23'],
+    ['2099-03-01', '2099-03-01'],
+    ['2099-03-01 18:30', '2099-03-01'],
+    ['2026-11-22', '2026-11-22'],
+  ]
+  for (const [text, due] of cases) expect(parseDue(text, NOW)).toEqual({ due })
+})
+
+test("parseDue: today's weekday means next week", async () => {
+  expect(parseDue('sun', NOW)).toEqual({ due: '2026-11-29' })
+  expect(parseDue('Sunday 08:00', NOW)).toEqual({ due: '2026-11-29' })
+})
+
+test('parseDue: a weekday across a month and a year end', async () => {
+  // Wednesday 30 Dec 2026: Fri is 1 Jan 2027.
+  expect(parseDue('fri', new Date(2026, 11, 30, 12, 0).getTime())).toEqual({ due: '2027-01-01' })
+  expect(parseDue('tomorrow', new Date(2026, 11, 31, 23, 59).getTime())).toEqual({ due: '2027-01-01' })
+})
+
+test('parseDue: forms it cannot read are refused with the forms it takes', async () => {
+  for (const text of ['09:00', 'someday', 'tue wed', '2099-02-30', '2099-13-01', '2099-03-01 25:00', 'tue 9:60', 'tomorrow 9', '1/3/2099', 'next tue']) {
+    const r = parseDue(text, NOW)
+    expect('error' in r ? r.error : `no error for ${text}`).toMatch(DUE_FORMS)
+  }
+})
+
+test('parseDue: a past date is refused and named', async () => {
+  expect(parseDue('2026-11-21', NOW)).toEqual({ error: 'When 2026-11-21 is in the past' })
+  expect(parseDue('2025-01-01 09:00', NOW)).toEqual({ error: 'When 2025-01-01 is in the past' })
+})
+
+test('taskPayload: the title trimmed, due only when set, never notes', async () => {
+  const f: CrFields = { ...FIELDS, text: '  call Maria\'s "CSV" $HOME  ', close: 'ignored', folder: '/x', who: 'w', what: 'w' }
+  expect(taskPayload(f, '2026-11-24')).toEqual({ title: 'call Maria\'s "CSV" $HOME', due: '2026-11-24' })
+  expect(taskPayload(f, null)).toEqual({ title: 'call Maria\'s "CSV" $HOME' })
+})
+
+test('taskOutcome: a stored task', async () => {
+  expect(taskOutcome(run(0, JSON.stringify(TASK_ITEM, null, 1)))).toEqual({ task: { title: 'call Maria', list: 'Inbox', due: '2026-11-24' } })
+  expect(taskOutcome(run(0, JSON.stringify({ ...TASK_ITEM, due: null })))).toEqual({ task: { title: 'call Maria', list: 'Inbox', due: null } })
+  // The list the script reports is the one named; an answer without one is Inbox, where an add with no list goes.
+  expect(taskOutcome(run(0, JSON.stringify({ ...TASK_ITEM, list: 'noesis' })))).toEqual({ task: { title: 'call Maria', list: 'noesis', due: '2026-11-24' } })
+  expect(taskOutcome(run(0, JSON.stringify({ id: 'g1', title: 'call Maria' })))).toEqual({ task: { title: 'call Maria', list: 'Inbox', due: null } })
+})
+
+test('taskOutcome: a refusal keeps its text', async () => {
+  const error = 'no task list named Inbox: create it in Google Tasks; nothing added'
+  expect(taskOutcome(run(1, JSON.stringify({ error })))).toEqual({ error })
+})
+
+test('taskOutcome: an insert gtask could not confirm is unconfirmed, in its own words', async () => {
+  expect(taskOutcome(run(1, JSON.stringify({ error: MAYBE })))).toEqual({ unconfirmed: MAYBE })
+})
+
+test('taskOutcome: a malformed command line (exit 2) is a refusal: nothing ran', async () => {
+  const stderr = 'usage: gtask.py [-h] {add,check,auth} ...\ngtask.py add: error: the following arguments are required: --json\n'
+  expect(taskOutcome(run(2, '', stderr))).toEqual({ error: 'gtask.py add: error: the following arguments are required: --json' })
+  expect(taskOutcome(run(2, ''))).toEqual({ error: 'gtask.py exited with code 2' })
+})
+
+test('taskOutcome: a crash or an answer that is not JSON may have stored the task', async () => {
+  const trace = 'Traceback (most recent call last):\n  File "gtask.py", line 1\nKeyError: \'id\'\n'
+  expect(taskOutcome(run(1, '', trace))).toEqual({ unconfirmed: taskUnconfirmed("KeyError: 'id'") })
+  expect(taskOutcome(run(1, ''))).toEqual({ unconfirmed: taskUnconfirmed('gtask.py exited with code 1') })
+  expect(taskOutcome(run(0, 'not json'))).toEqual({ unconfirmed: taskUnconfirmed('gtask.py did not answer with JSON') })
+  expect(taskOutcome(run(0, '[1]'))).toEqual({ unconfirmed: taskUnconfirmed('gtask.py did not answer with JSON') })
+})
+
+test('taskUnconfirmed: the reason, then what to do', async () => {
+  expect(taskUnconfirmed('timed out')).toBe('timed out; the task may have been added: check Inbox before adding it again')
+})
+
+test('taskText: the list, the title and the due day, or no due date', async () => {
+  expect(taskText({ title: 'call Maria', list: 'Inbox', due: '2026-11-24' })).toBe('Task added to Inbox: call Maria, due Tue 24 Nov')
+  expect(taskText({ title: 'call Maria', list: 'Inbox', due: null })).toBe('Task added to Inbox: call Maria, no due date')
+  expect(taskText({ title: 'call Maria', list: 'noesis', due: null })).toBe('Task added to noesis: call Maria, no due date')
+  const long = 'send the quarterly numbers to Maria before the board meeting on Friday morning'
+  expect(taskText({ title: long, list: 'Inbox', due: null })).toBe(`Task added to Inbox: ${noteTitle(long)}, no due date`)
+  for (const t of [taskText({ title: 'a', list: 'Inbox', due: '2099-03-01' }), taskUnconfirmed('x')]) expect(t).not.toMatch(BAD_PUNCTUATION)
 })

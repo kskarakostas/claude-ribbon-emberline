@@ -118,7 +118,7 @@ export type CrView = {
 }
 
 /** Which Control Room form is open in the expanded view. */
-export type CrForm = 'park' | 'note' | 'handoff'
+export type CrForm = 'park' | 'note' | 'handoff' | 'task'
 
 /** How a park is saved: a reminder, an automatic restart, or a fresh session. */
 export type CrMode = 'remind' | 'fire' | 'fresh'
