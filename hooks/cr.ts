@@ -8,8 +8,9 @@ export const CR_LEDGER_REL = '/.claude/skills/cr-park/scripts/ledger.py'
 /** Where Control Room's Google Tasks script lives under the home folder. */
 export const CR_GTASK_REL = '/.claude/skills/cr-task/scripts/gtask.py'
 /**
- * How long one task add may run before it is killed: above the script's own worst case (three requests of
- * at most 20 s each, plus a token refresh), so it reports its own failures. A kill still reads as unconfirmed.
+ * How long one task add may run before it is killed: room for the script's own timeouts (20 s per request:
+ * a token refresh, the list lookup, the insert), so it usually reports its own failures. A kill still reads
+ * as unconfirmed.
  */
 export const GTASK_TIMEOUT_MS = 90_000
 /** How often the view is read again, as the Control Room pane does. */

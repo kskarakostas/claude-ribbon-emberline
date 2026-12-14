@@ -100,11 +100,13 @@ const refreshCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
   // Read with the view, so Task comes and goes with the script; it shows only in the row the view draws.
   const hasTask = cr.gtask !== '' && (await $.fs.exists(cr.gtask).catch(() => false))
   await update($, crHasTask, () => hasTask)
+  // A Task form hidden while the script is gone does not come back with it.
+  if (!hasTask) await update($, crForm, open => (open === 'task' ? null : open))
   await update($, crView, () => view)
 }
 
 /**
- * One run of a Control Room script by `python3` on the session's PATH, by argument vector (no shell, so a
+ * One run of a Control Room script by `python3` on the app's PATH, by argument vector (no shell, so a
  * payload needs no quoting). Rejects as `$.process.run` does, after 30 s unless `timeoutMs` says otherwise.
  */
 const runPython = async ($: EngineInterface, script: string, args: string[], timeoutMs?: number) =>
@@ -150,7 +152,8 @@ const savedText = (form: CrForm, item: Record<string, unknown>): string => {
  * Adds the Task form's text as one Google Task through `gtask.py add`, no model turn and no ledger write.
  * Stored: the form closes and clears. Refused: the form keeps everything. Unconfirmed (the script says the
  * task may have been added, or the run was killed, failed to start or crashed): the form closes and clears
- * too, so another press cannot add it twice; the toast says to check the list first.
+ * too, so another press cannot add it twice; the toast says to check the list first. Text changed while
+ * the run went on is kept, with its form.
  */
 const saveTask = async ($: EngineInterface, cr: CrState, f: CrFields): Promise<void> => {
   const due = parseDue(f.when, await $.clock.now())
@@ -159,7 +162,14 @@ const saveTask = async ($: EngineInterface, cr: CrState, f: CrFields): Promise<v
     .then(taskOutcome)
     .catch((err: unknown) => ({ unconfirmed: taskUnconfirmed(err instanceof Error ? err.message : String(err)) }))
   if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
-  await closeCrForm($)
+  // The run may take a while (Google, at most 90 s): as for a queued turn, only the text it sent is cleared,
+  // and the Task form closed, so a Note typed meanwhile, or new text in this form, stays.
+  let isUnchanged = false
+  await update($, crFields, now => {
+    isUnchanged = sameFields(now, f)
+    return isUnchanged ? { ...EMPTY_FIELDS } : now
+  })
+  if (isUnchanged) await update($, crForm, open => (open === 'task' ? null : open))
   $.ui.toast('task' in outcome ? taskText(outcome.task) : `Unconfirmed: ${outcome.unconfirmed}`)
 }
 

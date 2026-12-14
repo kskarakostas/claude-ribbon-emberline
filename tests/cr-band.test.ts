@@ -1084,10 +1084,57 @@ test('gtask.py gone at the next read: the button and an open Task form go with i
   expect(await band.find({ key: 'cr-task' })).toBeUndefined()
   expect(await band.find({ key: 'cr-form' })).toBeUndefined()
   expect(await band.find({ key: 'cr-note' })).toBeDefined()
-  // Back at a later read.
+  // Back at a later read, without the old form coming back with it.
   there = true
   await clock.advance(300_000)
   await clock.settle()
   expect(await band.find({ key: 'cr-task' })).toBeDefined()
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  await band.unmount()
+})
+
+/** Starts a task add that waits until `release` is called, with the outcome given. */
+const slowTask = async ($: Engine, on: On, answer: Answer) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const started = await start($, on, {
+    hasGtask: true,
+    gtask: async () => {
+      await gate
+      return answer
+    },
+  })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria' })
+  await band.press({ key: 'cr-save' })
+  return { ...started, band, release }
+}
+
+for (const [outcome, answer, toast] of [['stored', stored(), /^Task added to Inbox: /], ['unconfirmed', fail(MAYBE), /^Unconfirmed: /]] as const) {
+  test(`a Note typed while a task add runs is not cleared or closed by its end (${outcome})`, async ($, on) => {
+    const { band, release, clock, toasts } = await slowTask($, on, answer)
+    await band.press({ key: 'cr-note' })
+    await fill(band, { text: 'Send Maria the CSV', close: 'Maria has it' })
+    release()
+    await clock.settle()
+    expect(toasts.at(-1)).toMatch(toast)
+    expect((await band.find({ key: 'cr-note' }))?.props.variant).toBe('primary')
+    expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('Send Maria the CSV')
+    expect((await band.find({ key: 'cr-f-close' }))?.text).toBe('Maria has it')
+    await band.unmount()
+  })
+}
+
+test('text changed in the Task form while its add runs stays, with the form open', async ($, on) => {
+  const { band, release, clock, toasts } = await slowTask($, on, stored())
+  await fill(band, { text: 'call Maria again' })
+  release()
+  await clock.settle()
+  expect(toasts.at(-1)).toMatch(/^Task added to Inbox: call Maria/)
+  expect(await band.find({ key: 'cr-form' })).toBeDefined()
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('call Maria again')
   await band.unmount()
 })
