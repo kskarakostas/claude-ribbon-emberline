@@ -56,11 +56,13 @@ const start = async (
     ledger?: (args: string[]) => Answer | Promise<Answer>
     hasGtask?: boolean | (() => boolean)
     gtask?: (args: string[]) => Answer | Promise<Answer>
+    /** Whether the session's id can be read now; it can unless this says otherwise. */
+    hasId?: () => boolean
     idle?: number
     withCache?: boolean
   } = {},
 ) => {
-  const { hasLedger = true, answer = ok(RIBBON), ledger, hasGtask = false, gtask, idle = COLD_IDLE, withCache = true } = opts
+  const { hasLedger = true, answer = ok(RIBBON), ledger, hasGtask = false, gtask, hasId = () => true, idle = COLD_IDLE, withCache = true } = opts
   const gtaskThere = () => (typeof hasGtask === 'function' ? hasGtask() : hasGtask)
   mock.store(on)
   const clock = mock.clock(on, { now: NOW })
@@ -76,7 +78,7 @@ const start = async (
   on('turn.complete', () => ({ text: '' }) as never)
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/k' : undefined }))
   on('fs.exists', (_, e) => ({ value: (hasLedger && e.path === LEDGER) || (gtaskThere() && e.path === GTASK) }))
-  on('session.id', () => ({ value: 'cli-now' }))
+  on('session.id', () => (hasId() ? { value: 'cli-now' } : { deny: 'no session id' }))
   on('session.root', () => ({ value: ROOT }))
   on('process.run', async (_, e) => {
     if (e.argv[1] === GTASK) {
@@ -1297,5 +1299,47 @@ test('a Park saved while a task add runs keeps the task text when the add is ref
   expect(toasts.at(-1)).toMatch(/^Not saved: Google not reached/)
   await band.press({ key: 'cr-task' })
   expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('call Maria')
+  await band.unmount()
+})
+
+// Gaps closed after 1.15.1.
+
+test('a Mode left on Fresh in Park goes back to Remind once a Note is saved', async ($, on) => {
+  const { clock } = await start($, on, { ledger: () => ok(NOTE_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-park' })
+  await band.select({ key: 'cr-f-mode', value: 'fresh' })
+  await band.press({ key: 'cr-note' })
+  await fill(band, { text: 'Send Maria the CSV', close: 'Maria has it' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  await band.press({ key: 'cr-park' })
+  expect((await band.find({ key: 'cr-f-mode' }))?.props.value).toBe('remind')
+  await band.unmount()
+})
+
+test('no session id: the task is refused before any run, the form kept', async ($, on) => {
+  let hasId = true
+  const { runs, toasts, clock } = await start($, on, { hasGtask: true, gtask: () => stored(), hasId: () => hasId })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria' })
+  hasId = false
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(taskRuns(runs).length).toBe(0)
+  expect(toasts.at(-1)).toMatch(/^Not saved: .*session.*; nothing added$/)
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('call Maria')
+  await band.unmount()
+})
+
+test('a second Task press while its add runs says so, and runs nothing', async ($, on) => {
+  const { band, release, clock, toasts, runs } = await slowTask($, on, stored())
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(toasts.at(-1)).toBe('Not saved: the last task is still being added')
+  release()
+  await clock.settle()
+  expect(taskRuns(runs).length).toBe(1)
   await band.unmount()
 })

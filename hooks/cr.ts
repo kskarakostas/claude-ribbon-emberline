@@ -30,10 +30,12 @@ const sameValue = (a: string, b: string): boolean => a.trim() === b.trim()
 /**
  * The fields after a save of `form`: each field that form sends goes back to empty while it still holds what
  * was sent, so the same text cannot be saved twice; a field changed since, and every other form's, stays.
+ * Mode too, whatever the form: it counts only for Park, and a Fresh left there must not outlast a save.
  */
 export const clearSent = (now: CrFields, sent: CrFields, form: CrForm): CrFields => {
   const next = { ...now }
-  for (const k of FORM_FIELDS[form]) if (sameValue(now[k], sent[k])) (next as Record<keyof CrFields, string>)[k] = EMPTY_FIELDS[k]
+  const keys: readonly (keyof CrFields)[] = FORM_FIELDS[form].includes('mode') ? FORM_FIELDS[form] : [...FORM_FIELDS[form], 'mode']
+  for (const k of keys) if (sameValue(now[k], sent[k])) (next as Record<keyof CrFields, string>)[k] = EMPTY_FIELDS[k]
   return next
 }
 

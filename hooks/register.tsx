@@ -109,13 +109,13 @@ const refreshCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
 /**
  * One run of a Control Room script by `python3` on the app's PATH, by argument vector (no shell, so a
  * payload needs no quoting). Rejects as `$.process.run` does, after 30 s unless `timeoutMs` says otherwise.
+ * Both scripts know the calling session only by `sessionId`, passed as CLAUDE_CODE_SESSION_ID.
  */
-const runPython = async ($: EngineInterface, script: string, args: string[], timeoutMs?: number) =>
-  // Both scripts know the calling session only by this variable; `$.session.id()` is the transcript file's name, read on each call.
-  $.process.run(['python3', script, ...args], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() }, ...(timeoutMs ? { timeoutMs } : {}) })
+const runPython = ($: EngineInterface, script: string, args: string[], sessionId: string, timeoutMs?: number) =>
+  $.process.run(['python3', script, ...args], { env: { CLAUDE_CODE_SESSION_ID: sessionId }, ...(timeoutMs ? { timeoutMs } : {}) })
 
-/** One ledger run. */
-const runLedger = ($: EngineInterface, cr: CrState, args: string[]) => runPython($, cr.ledger, args)
+/** One ledger run. `$.session.id()` is the transcript file's name, read on each call. */
+const runLedger = async ($: EngineInterface, cr: CrState, args: string[]) => runPython($, cr.ledger, args, await $.session.id())
 
 /** Which Control Room form is open under the card; one at a time. */
 const crForm = atom({ plugin: 'emberline', key: 'crForm' } as const, null as CrForm | null)
@@ -158,12 +158,15 @@ const savedText = (form: CrForm, item: Record<string, unknown>): string => {
  * does nothing.
  */
 const saveTask = async ($: EngineInterface, cr: CrState, f: CrFields): Promise<void> => {
-  if (cr.isAdding) return
+  if (cr.isAdding) return $.ui.toast('Not saved: the last task is still being added')
   cr.isAdding = true
   try {
     const due = parseDue(f.when, await $.clock.now())
     if ('error' in due) return $.ui.toast(`Not saved: ${due.error}`)
-    const outcome = await runPython($, cr.gtask, ['add', '--json', JSON.stringify(taskPayload(f, due.due))], GTASK_TIMEOUT_MS)
+    // Read before the run, so a failure here is a refusal: nothing ran, nothing was added.
+    const sessionId = await $.session.id().catch(() => null)
+    if (sessionId === null) return $.ui.toast("Not saved: this session's id could not be read; nothing added")
+    const outcome = await runPython($, cr.gtask, ['add', '--json', JSON.stringify(taskPayload(f, due.due))], sessionId, GTASK_TIMEOUT_MS)
       .then(taskOutcome)
       .catch((err: unknown) => ({ unconfirmed: taskUnconfirmed(err instanceof Error ? err.message : String(err)) }))
     if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)

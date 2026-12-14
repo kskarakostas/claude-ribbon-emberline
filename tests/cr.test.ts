@@ -650,11 +650,13 @@ test('FORM_FIELDS: what each form sends', async () => {
 
 test('clearSent: only the saved form fields, each while it still holds what was sent', async () => {
   expect(clearSent(ALL, ALL, 'park')).toEqual({ ...ALL, who: '', what: '', when: '', mode: 'remind' })
-  expect(clearSent(ALL, ALL, 'note')).toEqual({ ...ALL, text: '', close: '', when: '' })
-  expect(clearSent(ALL, ALL, 'handoff')).toEqual({ ...ALL, text: '', folder: '', when: '' })
-  expect(clearSent(ALL, ALL, 'task')).toEqual({ ...ALL, text: '', when: '' })
+  // Mode counts only for Park, so any form's save puts it back to remind while it is still what was sent.
+  expect(clearSent(ALL, ALL, 'note')).toEqual({ ...ALL, text: '', close: '', when: '', mode: 'remind' })
+  expect(clearSent(ALL, ALL, 'handoff')).toEqual({ ...ALL, text: '', folder: '', when: '', mode: 'remind' })
+  expect(clearSent(ALL, ALL, 'task')).toEqual({ ...ALL, text: '', when: '', mode: 'remind' })
+  expect(clearSent({ ...ALL, mode: 'fresh' }, ALL, 'note').mode).toBe('fresh')
   // A field changed since the save stays; spaces added around it do not count as a change.
-  expect(clearSent({ ...ALL, text: 'call Maria again', when: ' Tue 09:00 ' }, ALL, 'note')).toEqual({ ...ALL, text: 'call Maria again', close: '', when: '' })
+  expect(clearSent({ ...ALL, text: 'call Maria again', when: ' Tue 09:00 ' }, ALL, 'note')).toEqual({ ...ALL, text: 'call Maria again', close: '', when: '', mode: 'remind' })
 })
 
 test('restoreSent: the form fields that are empty get back what was sent; the rest stay', async () => {
