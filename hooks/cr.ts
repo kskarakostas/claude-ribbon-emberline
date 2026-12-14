@@ -16,6 +16,33 @@ export const GTASK_TIMEOUT_MS = 90_000
 /** How often the view is read again, as the Control Room pane does. */
 export const CR_REFRESH_MS = 300_000
 export const EMPTY_FIELDS: CrFields = { who: '', what: '', when: '', mode: 'remind', text: '', close: '', folder: '' }
+/** The fields each form sends. The forms share one set, so text typed in one shows in another that has the field. */
+export const FORM_FIELDS: Record<CrForm, readonly (keyof CrFields)[]> = {
+  park: ['who', 'what', 'when', 'mode'],
+  note: ['text', 'close', 'when'],
+  handoff: ['text', 'folder', 'when'],
+  task: ['text', 'when'],
+}
+
+/** A field as sent: text compared trimmed, as every payload trims it. */
+const sameValue = (a: string, b: string): boolean => a.trim() === b.trim()
+
+/**
+ * The fields after a save of `form`: each field that form sends goes back to empty while it still holds what
+ * was sent, so the same text cannot be saved twice; a field changed since, and every other form's, stays.
+ */
+export const clearSent = (now: CrFields, sent: CrFields, form: CrForm): CrFields => {
+  const next = { ...now }
+  for (const k of FORM_FIELDS[form]) if (sameValue(now[k], sent[k])) (next as Record<keyof CrFields, string>)[k] = EMPTY_FIELDS[k]
+  return next
+}
+
+/** The fields after a rejected queued save of `form`: each of its fields that is empty gets back what was sent. */
+export const restoreSent = (now: CrFields, sent: CrFields, form: CrForm): CrFields => {
+  const next = { ...now }
+  for (const k of FORM_FIELDS[form]) if (now[k] === EMPTY_FIELDS[k]) (next as Record<keyof CrFields, string>)[k] = sent[k]
+  return next
+}
 
 /** The ledger refuses a title over this many characters. */
 const TITLE_MAX = 60

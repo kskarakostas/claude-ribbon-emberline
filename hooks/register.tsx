@@ -10,7 +10,7 @@ import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
 import { elapsedShare, noteReading, runOutAt } from './pace'
-import { badgeText, CR_GTASK_REL, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshParkArgs, GTASK_TIMEOUT_MS, handoffArgs, ledgerOutcome, missingField, notePayload, parkPayload, parseDue, parseWhen, statusLine, taskOutcome, taskPayload, taskText, taskUnconfirmed, toCrView } from './cr'
+import { badgeText, clearSent, CR_GTASK_REL, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshParkArgs, GTASK_TIMEOUT_MS, handoffArgs, ledgerOutcome, missingField, notePayload, parkPayload, parseDue, parseWhen, restoreSent, statusLine, taskOutcome, taskPayload, taskText, taskUnconfirmed, toCrView } from './cr'
 import { newFlights } from './flights'
 import type { Flights } from './flights'
 import { allRows, nestedFrom, sameNested, sessionsIn } from './nested'
@@ -126,7 +126,7 @@ type CrTextField = Exclude<keyof CrFields, 'mode'>
 
 const setCrField = ($: EngineInterface, name: CrTextField, value: string) => update($, crFields, f => ({ ...f, [name]: value }))
 
-/** Cancel, and a successful save: the form closes and its fields clear. */
+/** Cancel: the form closes and every field clears. A save clears only its own form's fields (`clearSent`). */
 const closeCrForm = async ($: EngineInterface): Promise<void> => {
   await update($, crFields, () => ({ ...EMPTY_FIELDS }))
   await update($, crForm, () => null)
@@ -167,13 +167,12 @@ const saveTask = async ($: EngineInterface, cr: CrState, f: CrFields): Promise<v
       .then(taskOutcome)
       .catch((err: unknown) => ({ unconfirmed: taskUnconfirmed(err instanceof Error ? err.message : String(err)) }))
     if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
-    // The run may take a while: Text and When, the two fields sent, are cleared each while it still holds what
-    // was sent (Text as trimmed, as the title was), so the sent Text cannot be saved again while text typed
-    // meanwhile stays. The other forms' fields are not the task's. The Task form closes unless Text changed.
+    // The run may take a while: only what it sent is cleared, so the sent Text cannot be saved again while text
+    // typed meanwhile stays. The Task form closes unless its Text changed.
     let isTextSent = false
     await update($, crFields, now => {
       isTextSent = now.text.trim() === f.text.trim()
-      return { ...now, text: isTextSent ? '' : now.text, when: now.when === f.when ? '' : now.when }
+      return clearSent(now, f, 'task')
     })
     if (isTextSent) await update($, crForm, open => (open === 'task' ? null : open))
     $.ui.toast('task' in outcome ? taskText(outcome.task) : `Unconfirmed: ${outcome.unconfirmed}`)
@@ -190,25 +189,24 @@ const openHandoff = async ($: EngineInterface): Promise<void> => {
 }
 
 const CR_QUEUED = 'Queued: the session writes the kickoff when it is free'
-const sameFields = (a: CrFields, b: CrFields): boolean => (Object.keys(a) as (keyof CrFields)[]).every(k => a[k] === b[k])
 
 /**
  * Runs `/cr-handoff` or `/cr-park` as if typed. It may resolve only after a whole running turn, so the
- * form closed at the press and its fields stayed stored. A success clears them, unless they were changed
- * since (another form typed into meanwhile); a rejection opens the form again, unless another is open,
- * with the text sent when a save meanwhile cleared the fields, and says why.
+ * form closed at the press and its fields stayed stored. A success clears the form's own fields that still
+ * hold what was sent; a rejection opens the form again, unless another is open, with what was sent back
+ * in any of its fields a save meanwhile cleared, and says why.
  */
 const queueTurn = async ($: EngineInterface, form: CrForm, sent: CrFields, run: { command: string; args: string }): Promise<void> => {
   try {
     await $.command.run(run)
-    await update($, crFields, f => (sameFields(f, sent) ? { ...EMPTY_FIELDS } : f))
+    await update($, crFields, f => clearSent(f, sent, form))
   } catch (err) {
     let reopens = false
     await update($, crForm, open => {
       reopens = open === null
       return open ?? form
     })
-    if (reopens) await update($, crFields, f => (sameFields(f, EMPTY_FIELDS) ? { ...sent } : f))
+    if (reopens) await update($, crFields, f => restoreSent(f, sent, form))
     $.ui.toast(`Not sent: ${err instanceof Error ? err.message : String(err)}`)
   }
 }
@@ -249,7 +247,9 @@ const saveCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
     const payload = form === 'park' ? ['park', '--json', JSON.stringify(parkPayload(f, when.wakeAt))] : ['add', '--json', JSON.stringify(notePayload(f, when.wakeAt))]
     const outcome = await ledgerCall($, cr, payload)
     if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
-    await closeCrForm($)
+    // Only this form's fields clear: text typed into another form stays.
+    await update($, crFields, now => clearSent(now, f, form))
+    await update($, crForm, () => null)
     $.ui.toast(savedText(form, outcome.item))
     await refreshCr($, cr)
   } finally {

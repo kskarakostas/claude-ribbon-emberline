@@ -1252,3 +1252,50 @@ test('after a refusal the next Save runs again', async ($, on) => {
   expect(toasts.at(-1)).toMatch(/^Task added to Inbox: /)
   await band.unmount()
 })
+
+// A save clears only its own form's fields.
+
+test("a Park save keeps a Note's text typed before it", async ($, on) => {
+  const { clock } = await start($, on, { ledger: () => ok(PARK_ITEM) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-note' })
+  await fill(band, { text: 'Send Maria the CSV', close: 'Maria has it' })
+  await band.press({ key: 'cr-park' })
+  await fill(band, { who: 'Maria', what: 'the CSV' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  await band.press({ key: 'cr-note' })
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('Send Maria the CSV')
+  expect((await band.find({ key: 'cr-f-close' }))?.text).toBe('Maria has it')
+  await band.unmount()
+})
+
+test('a Park saved while a task add runs keeps the task text when the add is refused', async ($, on) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const { toasts, clock } = await start($, on, {
+    hasGtask: true,
+    ledger: () => ok(PARK_ITEM),
+    gtask: async () => {
+      await gate
+      return fail('Google not reached (ConnectionError); nothing added')
+    },
+  })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria' })
+  await band.press({ key: 'cr-save' })
+  await band.press({ key: 'cr-park' })
+  await fill(band, { who: 'Maria', what: 'the CSV' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  release()
+  await clock.settle()
+  expect(toasts.at(-1)).toMatch(/^Not saved: Google not reached/)
+  await band.press({ key: 'cr-task' })
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('call Maria')
+  await band.unmount()
+})

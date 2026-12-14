@@ -4,8 +4,10 @@ import {
   badgeText,
   CR_GTASK_REL,
   CR_LEDGER_REL,
+  clearSent,
   CR_REFRESH_MS,
   EMPTY_FIELDS,
+  FORM_FIELDS,
   fmtWake,
   freshParkArgs,
   GTASK_TIMEOUT_MS,
@@ -18,6 +20,7 @@ import {
   parseDue,
   parseWhen,
   relayWord,
+  restoreSent,
   statusLine,
   taskOutcome,
   taskPayload,
@@ -630,4 +633,33 @@ test('taskText: the list, the title and the due day, or no due date', async () =
   const long = 'send the quarterly numbers to Maria before the board meeting on Friday morning'
   expect(taskText({ title: long, list: 'Inbox', due: null })).toBe(`Task added to Inbox: ${noteTitle(long)}, no due date`)
   for (const t of [taskText({ title: 'a', list: 'Inbox', due: '2099-03-01' }), taskUnconfirmed('x')]) expect(t).not.toMatch(BAD_PUNCTUATION)
+})
+
+// The forms share one set of fields; a save touches only the fields its form sends.
+
+const ALL: CrFields = { who: 'Maria', what: 'the CSV', when: 'Tue 09:00', mode: 'fire', text: 'call Maria', close: 'she has it', folder: '/work' }
+
+test('FORM_FIELDS: what each form sends', async () => {
+  expect(FORM_FIELDS).toEqual({
+    park: ['who', 'what', 'when', 'mode'],
+    note: ['text', 'close', 'when'],
+    handoff: ['text', 'folder', 'when'],
+    task: ['text', 'when'],
+  })
+})
+
+test('clearSent: only the saved form fields, each while it still holds what was sent', async () => {
+  expect(clearSent(ALL, ALL, 'park')).toEqual({ ...ALL, who: '', what: '', when: '', mode: 'remind' })
+  expect(clearSent(ALL, ALL, 'note')).toEqual({ ...ALL, text: '', close: '', when: '' })
+  expect(clearSent(ALL, ALL, 'handoff')).toEqual({ ...ALL, text: '', folder: '', when: '' })
+  expect(clearSent(ALL, ALL, 'task')).toEqual({ ...ALL, text: '', when: '' })
+  // A field changed since the save stays; spaces added around it do not count as a change.
+  expect(clearSent({ ...ALL, text: 'call Maria again', when: ' Tue 09:00 ' }, ALL, 'note')).toEqual({ ...ALL, text: 'call Maria again', close: '', when: '' })
+})
+
+test('restoreSent: the form fields that are empty get back what was sent; the rest stay', async () => {
+  const sent = ALL
+  const now: CrFields = { ...EMPTY_FIELDS, folder: '/elsewhere', close: 'typed since' }
+  expect(restoreSent(now, sent, 'handoff')).toEqual({ ...now, text: 'call Maria', when: 'Tue 09:00' })
+  expect(restoreSent(now, sent, 'park')).toEqual({ ...now, who: 'Maria', what: 'the CSV', when: 'Tue 09:00', mode: 'fire' })
 })
