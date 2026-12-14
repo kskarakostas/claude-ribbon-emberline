@@ -154,7 +154,8 @@ const savedText = (form: CrForm, item: Record<string, unknown>): string => {
  * Stored: the form closes and clears. Refused: the form keeps everything. Unconfirmed (the script says the
  * task may have been added, or the run was killed, failed to start or crashed): the form closes and clears
  * too, so another press cannot add it twice; the toast says to check the list first. Text typed while the
- * run went on is kept (see below). A second press while it runs does nothing.
+ * run went on is kept, and other forms' fields are never touched (see below). A second press while it runs
+ * does nothing.
  */
 const saveTask = async ($: EngineInterface, cr: CrState, f: CrFields): Promise<void> => {
   if (cr.isAdding) return
@@ -166,13 +167,13 @@ const saveTask = async ($: EngineInterface, cr: CrState, f: CrFields): Promise<v
       .then(taskOutcome)
       .catch((err: unknown) => ({ unconfirmed: taskUnconfirmed(err instanceof Error ? err.message : String(err)) }))
     if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
-    // The run may take a while: each field still holding what was sent is cleared, one by one, so the sent
-    // Text cannot be saved again while text typed meanwhile (a Note, a When) stays. The Task form closes
-    // unless its Text was changed.
+    // The run may take a while: Text and When, the two fields sent, are cleared each while it still holds what
+    // was sent (Text as trimmed, as the title was), so the sent Text cannot be saved again while text typed
+    // meanwhile stays. The other forms' fields are not the task's. The Task form closes unless Text changed.
     let isTextSent = false
     await update($, crFields, now => {
-      isTextSent = now.text === f.text
-      return Object.fromEntries((Object.keys(now) as (keyof CrFields)[]).map(k => [k, k !== 'mode' && now[k] === f[k] ? EMPTY_FIELDS[k] : now[k]])) as CrFields
+      isTextSent = now.text.trim() === f.text.trim()
+      return { ...now, text: isTextSent ? '' : now.text, when: now.when === f.when ? '' : now.when }
     })
     if (isTextSent) await update($, crForm, open => (open === 'task' ? null : open))
     $.ui.toast('task' in outcome ? taskText(outcome.task) : `Unconfirmed: ${outcome.unconfirmed}`)
@@ -231,7 +232,7 @@ const saveCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
     if (missing !== null) return $.ui.toast(`Not saved: ${missing} is required`)
     // A task's When is a due day, read by its own parser. Not awaited, and under its own flag: the add may
     // take a while and touches no ledger, so Park, Note and Unpark stay free meanwhile.
-    if (form === 'task') return void saveTask($, cr, f)
+    if (form === 'task') return void saveTask($, cr, f).catch(() => null)
     const when = parseWhen(f.when, await $.clock.now())
     if ('error' in when) return $.ui.toast(`Not saved: ${when.error}`)
     // Without a time the ledger sets its review reminder, which comes up as review_due: the pane fires only a due park.
