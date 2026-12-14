@@ -906,7 +906,7 @@ test('Task shows after Handoff on desktop only when gtask.py is there', async ($
   }
 })
 
-test('no Task without gtask.py, and none without the ledger', async ($, on) => {
+test('no Task without gtask.py', async ($, on) => {
   await start($, on)
   const band = await mount($, 'desktop')
   expect(await band.find({ key: 'cr-note' })).toBeDefined()
@@ -1030,6 +1030,10 @@ test('an insert gtask could not confirm closes the form and clears it, so Save c
   expect(await band.find({ key: 'cr-save' })).toBeUndefined()
   await band.press({ key: 'cr-task' })
   expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('')
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(toasts.at(-1)).toBe('Not saved: Text is required')
+  expect(taskRuns(runs).length).toBe(1)
   await band.unmount()
 })
 

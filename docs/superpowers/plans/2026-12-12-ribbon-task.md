@@ -47,7 +47,7 @@
   - `taskUnconfirmed(why: string): string` = `${why}; the task may have been added: check Inbox before adding it again`
   - `taskText(task: { title: string; due: string | null }): string`
 
-- [ ] **Step 1: failing tests** (`tests/cr.test.ts`), local-time expectations built with `new Date(y, m, d)` so they hold in any time zone:
+- [x] **Step 1: failing tests** (`tests/cr.test.ts`), local-time expectations built with `new Date(y, m, d)` so they hold in any time zone:
   - constants: `CR_GTASK_REL` and `GTASK_TIMEOUT_MS` values.
   - `parseDue('')` and `'  '` give `{ due: null }`.
   - `today`, `tomorrow`, `Tue`, `tuesday`, `TUE 09:00`, `2099-03-01`, `2099-03-01 18:30` give the expected `YYYY-MM-DD`; today's weekday gives today + 7.
@@ -55,10 +55,10 @@
   - `taskPayload` trims and omits `due` when null; never has `notes`.
   - `taskOutcome`: exit 0 JSON `{id,title,list,due}` gives `task`; JSON error gives `error`; JSON error containing `may have been added` gives `unconfirmed` with gtask's text as is; exit 2 with usage on stderr gives `error` (first stderr line); exit 1 traceback without JSON gives `unconfirmed`; exit 0 non-JSON gives `unconfirmed`.
   - `taskText`: due and no-due forms; a 70-char title is cut by `noteTitle`; no bad punctuation (`BAD_PUNCTUATION`).
-- [ ] **Step 2:** run `claude plugin test .`; the new tests fail (missing exports).
-- [ ] **Step 3:** implement. `parseDue` reuses `CLOCK`, `DATE`, `dayIndex`, `pad`; compares dates as local calendar days. `taskText` formats the due day as `Tue 15 Dec` from the local date (`DAY_NAMES`, `MONTH_NAMES`).
-- [ ] **Step 4:** suite green.
-- [ ] **Step 5:** commit `cr: due-date parser, payload, outcome and toast text for a Google Task`.
+- [x] **Step 2:** run `claude plugin test .`; the new tests fail (missing exports).
+- [x] **Step 3:** implement. `parseDue` reuses `CLOCK`, `DATE`, `dayIndex`, `pad`; compares dates as local calendar days. `taskText` formats the due day as `Tue 15 Dec` from the local date (`DAY_NAMES`, `MONTH_NAMES`).
+- [x] **Step 4:** suite green.
+- [x] **Step 5:** commit `cr: due-date parser, payload, outcome and toast text for a Google Task`.
 
 ### Task 2: Button, form and save in `hooks/register.tsx`
 
@@ -70,7 +70,7 @@
 - Consumes: Task 1 exports.
 - Produces: button key `cr-task`, label `Task`, after Handoff; form row 1 `[cr-r-text]`, row 2 `[cr-r-when, cr-side]`; When placeholder `empty: no due date`.
 
-- [ ] **Step 1: failing tests:**
+- [x] **Step 1: failing tests:**
   - with gtask: `Task` shows on desktop after Handoff; without gtask (or ledger) it does not; never on mobile or vscode.
   - Task form: Text and When only, the layout rules of the other forms, `cr-task` marked primary.
   - Save with `call Maria's "CSV" $HOME` and When `Tue`: one run `['python3', GTASK, 'add', '--json', <payload>]`, payload `{title, due}` equal to `taskPayload`, toast `Task added to Inbox: ..., due <day>`, form closed, fields cleared.
@@ -82,19 +82,19 @@
   - Save twice while the first runs: one run.
   - gtask.py gone at the next refresh (5-minute tick): button and open form gone.
   - Task save never runs the ledger beyond its `ribbon` reads.
-- [ ] **Step 2:** suite: new tests fail.
-- [ ] **Step 3:** implement: `CrState` gains `gtask: string`; session start sets it from HOME; `refreshCr` also sets `crHasTask` from `$.fs.exists(gtask)`; one `runPython($, script, args, timeoutMs?)` behind both the ledger and gtask runs; `saveCr` sends `task` to a `saveTask` branch before the When parse used by the other forms; drawing gates the button and the form on `crHasTask`.
-- [ ] **Step 4:** suite green.
-- [ ] **Step 5:** commit `Task button: adds a to-do to Google Tasks Inbox through cr-task, no model turn`.
+- [x] **Step 2:** suite: new tests fail.
+- [x] **Step 3:** implement: `CrState` gains `gtask: string`; session start sets it from HOME; `refreshCr` also sets `crHasTask` from `$.fs.exists(gtask)`; one `runPython($, script, args, timeoutMs?)` behind both the ledger and gtask runs; `saveCr` sends `task` to a `saveTask` branch before the When parse used by the other forms; drawing gates the button and the form on `crHasTask`.
+- [x] **Step 4:** suite green.
+- [x] **Step 5:** commit `Task button: adds a to-do to Google Tasks Inbox through cr-task, no model turn`.
 
 ### Task 3: README and version
 
 **Files:** `README.md` (Control Room paragraph), `.claude-plugin/plugin.json` (1.15.0)
 
-- [ ] **Step 1:** README: the Task button, when it shows (ledger answers and `~/.claude/skills/cr-task/scripts/gtask.py` exists), what it stores, When forms, the three outcomes, `python3` on the app's PATH needs google-auth.
-- [ ] **Step 2:** version 1.15.0; `claude plugin validate .` passes; suite green.
-- [ ] **Step 3:** commit `1.15.0: Task button in the Control Room row`.
+- [x] **Step 1:** README: the Task button, when it shows (ledger answers and `~/.claude/skills/cr-task/scripts/gtask.py` exists), what it stores, When forms, the three outcomes, `python3` on the app's PATH needs google-auth.
+- [x] **Step 2:** version 1.15.0; `claude plugin validate .` passes; suite green.
+- [x] **Step 3:** commit `1.15.0: Task button in the Control Room row`.
 
 ### Task 4: Verify
 
-- [ ] Full suite `N/N`; `claude plugin validate .`; the diff holds none of the banned punctuation; adversarial review of the branch; control-room README note written to the shared notes folder.
+- [x] Full suite `N/N`; `claude plugin validate .`; the diff holds none of the banned punctuation; adversarial review of the branch; control-room README note written to the shared notes folder.
