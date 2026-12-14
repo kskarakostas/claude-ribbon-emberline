@@ -1138,3 +1138,68 @@ test('text changed in the Task form while its add runs stays, with the form open
   expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('call Maria again')
   await band.unmount()
 })
+
+test('When typed while a task add runs: the sent Text is cleared, so Save cannot add it again', async ($, on) => {
+  const { band, release, clock, toasts, runs } = await slowTask($, on, stored())
+  await fill(band, { when: 'fri' })
+  release()
+  await clock.settle()
+  expect(toasts.at(-1)).toMatch(/^Task added to Inbox: /)
+  // The Text it sent is cleared and the form closes; the When typed since stays for the next task.
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  await band.press({ key: 'cr-task' })
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('')
+  expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('fri')
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(toasts.at(-1)).toBe('Not saved: Text is required')
+  expect(taskRuns(runs).length).toBe(1)
+  await band.unmount()
+})
+
+test('Handoff opened while a task add runs: the sent Text does not wait in it after an unconfirmed add', async ($, on) => {
+  const { band, release, clock, toasts } = await slowTask($, on, fail(MAYBE))
+  // Opening Handoff fills Folder, so the fields differ from what was sent; the Text still goes.
+  await band.press({ key: 'cr-handoff' })
+  release()
+  await clock.settle()
+  expect(toasts.at(-1)).toBe(`Unconfirmed: ${MAYBE}`)
+  expect((await band.find({ key: 'cr-handoff' }))?.props.variant).toBe('primary')
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('')
+  expect((await band.find({ key: 'cr-f-folder' }))?.text).toBe(ROOT)
+  await band.unmount()
+})
+
+test('a Note saves while a task add is still running, and the task still adds once', async ($, on) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const { runs, toasts, clock } = await start($, on, {
+    hasGtask: true,
+    ledger: () => ok(NOTE_ITEM),
+    gtask: async () => {
+      await gate
+      return stored()
+    },
+  })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria' })
+  await band.press({ key: 'cr-save' })
+  await band.press({ key: 'cr-note' })
+  await fill(band, { text: 'Send Maria the CSV', close: 'Maria has it' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(writes(runs).length).toBe(1)
+  expect(toasts.at(-1)).toMatch(/^Note b2c3d4e5 saved: /)
+  // The Task form's Save while its add runs still does nothing.
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria' })
+  await band.press({ key: 'cr-save' })
+  release()
+  await clock.settle()
+  expect(taskRuns(runs).length).toBe(1)
+  expect(toasts.filter(t => t.startsWith('Task added')).length).toBe(1)
+  await band.unmount()
+})

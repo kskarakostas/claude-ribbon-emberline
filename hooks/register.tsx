@@ -81,10 +81,11 @@ const crView = atom({ plugin: 'emberline', key: 'crView' } as const, null as CrV
 const crHasTask = atom({ plugin: 'emberline', key: 'crHasTask' } as const, false)
 /**
  * The Control Room state kept outside the atoms, one per `register`: the ledger's and gtask.py's paths, set
- * from HOME at the session's start (empty while HOME is unknown), and whether a save or Unpark is running,
- * so a second press does nothing: one press, one run. Lost on reload.
+ * from HOME at the session's start (empty while HOME is unknown), whether a ledger save or Unpark is
+ * running, and whether a task add is, so a second press does nothing: one press, one run. A task add has
+ * its own flag, as it may take up to 90 s and touches no ledger. Lost on reload.
  */
-type CrState = { ledger: string; gtask: string; isBusy: boolean }
+type CrState = { ledger: string; gtask: string; isBusy: boolean; isAdding: boolean }
 
 /**
  * Asks the Control Room ledger for this session's state. Null when the ledger is not there, the run
@@ -152,25 +153,32 @@ const savedText = (form: CrForm, item: Record<string, unknown>): string => {
  * Adds the Task form's text as one Google Task through `gtask.py add`, no model turn and no ledger write.
  * Stored: the form closes and clears. Refused: the form keeps everything. Unconfirmed (the script says the
  * task may have been added, or the run was killed, failed to start or crashed): the form closes and clears
- * too, so another press cannot add it twice; the toast says to check the list first. Text changed while
- * the run went on is kept, with its form.
+ * too, so another press cannot add it twice; the toast says to check the list first. Text typed while the
+ * run went on is kept (see below). A second press while it runs does nothing.
  */
 const saveTask = async ($: EngineInterface, cr: CrState, f: CrFields): Promise<void> => {
-  const due = parseDue(f.when, await $.clock.now())
-  if ('error' in due) return $.ui.toast(`Not saved: ${due.error}`)
-  const outcome = await runPython($, cr.gtask, ['add', '--json', JSON.stringify(taskPayload(f, due.due))], GTASK_TIMEOUT_MS)
-    .then(taskOutcome)
-    .catch((err: unknown) => ({ unconfirmed: taskUnconfirmed(err instanceof Error ? err.message : String(err)) }))
-  if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
-  // The run may take a while (Google, at most 90 s): as for a queued turn, only the text it sent is cleared,
-  // and the Task form closed, so a Note typed meanwhile, or new text in this form, stays.
-  let isUnchanged = false
-  await update($, crFields, now => {
-    isUnchanged = sameFields(now, f)
-    return isUnchanged ? { ...EMPTY_FIELDS } : now
-  })
-  if (isUnchanged) await update($, crForm, open => (open === 'task' ? null : open))
-  $.ui.toast('task' in outcome ? taskText(outcome.task) : `Unconfirmed: ${outcome.unconfirmed}`)
+  if (cr.isAdding) return
+  cr.isAdding = true
+  try {
+    const due = parseDue(f.when, await $.clock.now())
+    if ('error' in due) return $.ui.toast(`Not saved: ${due.error}`)
+    const outcome = await runPython($, cr.gtask, ['add', '--json', JSON.stringify(taskPayload(f, due.due))], GTASK_TIMEOUT_MS)
+      .then(taskOutcome)
+      .catch((err: unknown) => ({ unconfirmed: taskUnconfirmed(err instanceof Error ? err.message : String(err)) }))
+    if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
+    // The run may take a while: each field still holding what was sent is cleared, one by one, so the sent
+    // Text cannot be saved again while text typed meanwhile (a Note, a When) stays. The Task form closes
+    // unless its Text was changed.
+    let isTextSent = false
+    await update($, crFields, now => {
+      isTextSent = now.text === f.text
+      return Object.fromEntries((Object.keys(now) as (keyof CrFields)[]).map(k => [k, k !== 'mode' && now[k] === f[k] ? EMPTY_FIELDS[k] : now[k]])) as CrFields
+    })
+    if (isTextSent) await update($, crForm, open => (open === 'task' ? null : open))
+    $.ui.toast('task' in outcome ? taskText(outcome.task) : `Unconfirmed: ${outcome.unconfirmed}`)
+  } finally {
+    cr.isAdding = false
+  }
 }
 
 /** Opens Handoff with Folder prefilled with the session's folder, unless the fields already hold one. */
@@ -221,8 +229,9 @@ const saveCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
     const f = await read($, crFields)
     const missing = missingField(form, f)
     if (missing !== null) return $.ui.toast(`Not saved: ${missing} is required`)
-    // A task's When is a due day, read by its own parser.
-    if (form === 'task') return await saveTask($, cr, f)
+    // A task's When is a due day, read by its own parser. Not awaited, and under its own flag: the add may
+    // take a while and touches no ledger, so Park, Note and Unpark stay free meanwhile.
+    if (form === 'task') return void saveTask($, cr, f)
     const when = parseWhen(f.when, await $.clock.now())
     if ('error' in when) return $.ui.toast(`Not saved: ${when.error}`)
     // Without a time the ledger sets its review reminder, which comes up as review_due: the pane fires only a due park.
@@ -1059,7 +1068,7 @@ export const register: Register = (on, options) => {
   // The module variable resets on reload, which at worst lets one warning through mid-turn.
   let inTurn = false
   const guard: PingGuard = { isPinging: false }
-  const crState: CrState = { ledger: '', gtask: '', isBusy: false }
+  const crState: CrState = { ledger: '', gtask: '', isBusy: false, isAdding: false }
   let toolSeq = 0
   // Reset on reload too: a subagent's next call or the end of its turn puts its row right.
   const flights = newFlights()
