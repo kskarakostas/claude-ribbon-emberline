@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import { MUTED, WARN } from '../hooks/cache-art'
-import { EMPTY_FIELDS, notePayload, parkPayload, parseWhen } from '../hooks/cr'
+import { EMPTY_FIELDS, notePayload, parkPayload, parseDue, parseWhen, taskPayload, taskText } from '../hooks/cr'
 
 // The Control Room group in the expanded view: the ledger's `ribbon` answer, read at the session's start,
 // at each main turn's end and every 5 minutes, drawn as a status line and a due badge.
@@ -25,6 +25,7 @@ const PROPS = {
 const WARM_IDLE = 18 * 60 // warm: the card starts folded
 const COLD_IDLE = (3 * 24 + 9) * 3600 // cold: the card starts open
 const LEDGER = '/home/k/.claude/skills/cr-park/scripts/ledger.py'
+const GTASK = '/home/k/.claude/skills/cr-task/scripts/gtask.py'
 const ROOT = '/work'
 const RIBBON = {
   parked: null,
@@ -42,15 +43,25 @@ const ok = (body: unknown): Answer => ({ exitCode: 0, stdout: JSON.stringify(bod
 /**
  * Starts a session with the cache resumed (cold opens the card, warm keeps it folded), the ledger present or
  * not, and `ribbon` answering as given (or as a function gives at each call). Any other ledger subcommand
- * goes to `ledger`, refused when there is none. Returns the clock, the argument vectors of the ledger runs
- * and the toasts.
+ * goes to `ledger`, refused when there is none. Control Room's gtask.py is there when `hasGtask` says so (at
+ * each check, when a function), and its runs go to `gtask`. Returns the clock, the argument vectors of the
+ * ledger and gtask runs, and the toasts.
  */
 const start = async (
   $: Engine,
   on: On,
-  opts: { hasLedger?: boolean; answer?: Answer | (() => Answer); ledger?: (args: string[]) => Answer | Promise<Answer>; idle?: number; withCache?: boolean } = {},
+  opts: {
+    hasLedger?: boolean
+    answer?: Answer | (() => Answer)
+    ledger?: (args: string[]) => Answer | Promise<Answer>
+    hasGtask?: boolean | (() => boolean)
+    gtask?: (args: string[]) => Answer | Promise<Answer>
+    idle?: number
+    withCache?: boolean
+  } = {},
 ) => {
-  const { hasLedger = true, answer = ok(RIBBON), ledger, idle = COLD_IDLE, withCache = true } = opts
+  const { hasLedger = true, answer = ok(RIBBON), ledger, hasGtask = false, gtask, idle = COLD_IDLE, withCache = true } = opts
+  const gtaskThere = () => (typeof hasGtask === 'function' ? hasGtask() : hasGtask)
   mock.store(on)
   const clock = mock.clock(on, { now: NOW })
   const runs: string[][] = []
@@ -64,10 +75,18 @@ const start = async (
   on('classic.SessionStart', () => ({}))
   on('turn.complete', () => ({ text: '' }) as never)
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/k' : undefined }))
-  on('fs.exists', (_, e) => ({ value: hasLedger && e.path === LEDGER }))
+  on('fs.exists', (_, e) => ({ value: (hasLedger && e.path === LEDGER) || (gtaskThere() && e.path === GTASK) }))
   on('session.id', () => ({ value: 'cli-now' }))
   on('session.root', () => ({ value: ROOT }))
   on('process.run', async (_, e) => {
+    if (e.argv[1] === GTASK) {
+      runs.push([...e.argv])
+      // Only `add`, with the session's id for the origin line, and room for the script's own timeouts.
+      if (e.argv[0] !== 'python3' || e.argv[2] !== 'add' || e.init?.env?.CLAUDE_CODE_SESSION_ID !== 'cli-now' || e.init?.timeoutMs !== 90_000 || gtask === undefined) return { deny: 'wrong call' }
+      const a = await gtask(e.argv.slice(2))
+      if (a === 'reject') return { deny: 'timed out' }
+      return { value: { exitCode: a.exitCode, stdout: a.stdout, stderr: a.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     if (e.argv[1] !== LEDGER) return { deny: 'not the ledger' }
     runs.push([...e.argv])
     // The ledger knows the session only by this variable, so every run must carry the current id.
@@ -295,7 +314,7 @@ const fail = (error: string): Answer => ({ exitCode: 1, stdout: JSON.stringify({
 
 type Band = Awaited<ReturnType<typeof mount>>
 /** The ledger runs that are not the view's read. */
-const writes = (runs: string[][]) => runs.filter(r => r[2] !== 'ribbon')
+const writes = (runs: string[][]) => runs.filter(r => r[1] === LEDGER && r[2] !== 'ribbon')
 /** Types each field as a person does, without Enter. */
 const fill = async (band: Band, fields: Record<string, string>) => {
   for (const [name, text] of Object.entries(fields)) await band.input({ key: `cr-f-${name}`, text, kind: 'change' })
@@ -857,5 +876,218 @@ test('the Park form is not drawn while parked', async ($, on) => {
   expect(await band.find({ key: 'cr-unpark' })).toBeDefined()
   expect(await band.find({ key: 'cr-form' })).toBeUndefined()
   expect(await band.find({ key: 'cr-save' })).toBeUndefined()
+  await band.unmount()
+})
+
+// The Task button: one Google Task through Control Room's gtask.py, no model turn, no ledger write.
+
+const TITLE = 'call Maria\'s "CSV" $HOME'
+const taskRuns = (runs: string[][]) => runs.filter(r => r[1] === GTASK)
+const dueOf = (text: string): string | null => {
+  const d = parseDue(text, NOW)
+  if (!('due' in d)) throw new Error(`no due day in ${text}`)
+  return d.due
+}
+const stored = (body: Record<string, unknown> = {}): Answer => ok({ id: 'g1', title: TITLE, list: 'Inbox', due: null, ...body })
+const MAYBE = 'the insert was not confirmed (ReadTimeout): the task may have been added; check Inbox before retrying'
+
+test('Task shows after Handoff on desktop only when gtask.py is there', async ($, on) => {
+  await start($, on, { hasGtask: true })
+  const band = await mount($, 'desktop')
+  const actions = (await band.find({ key: 'cr-actions' })) as Drawn
+  expect(keysIn(actions).filter(k => ['cr-park', 'cr-note', 'cr-handoff', 'cr-task'].includes(k))).toEqual(['cr-park', 'cr-note', 'cr-handoff', 'cr-task'])
+  // The desktop draws a Button's label, so the label is the text.
+  expect((await band.find({ key: 'cr-task' }))?.props.label).toBe('Task')
+  await band.unmount()
+  for (const surface of ['mobile', 'vscode', 'terminal'] as const) {
+    const other = await mount($, surface)
+    expect(await other.find({ key: 'cr-task' })).toBeUndefined()
+    await other.unmount()
+  }
+})
+
+test('no Task without gtask.py, and none without the ledger', async ($, on) => {
+  await start($, on)
+  const band = await mount($, 'desktop')
+  expect(await band.find({ key: 'cr-note' })).toBeDefined()
+  expect(await band.find({ key: 'cr-task' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('no Task when the ledger is missing, though gtask.py is there', async ($, on) => {
+  await start($, on, { hasLedger: false, hasGtask: true })
+  const band = await mount($, 'desktop')
+  expect(await band.find({ key: 'cr-group' })).toBeUndefined()
+  expect(await band.find({ key: 'cr-task' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('the Task form: Text, then When with Save and Cancel, the button marked, When empty means no due date', async ($, on) => {
+  type El = Exclude<Drawn, string | null | undefined>
+  await start($, on, { hasGtask: true })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  for (const other of ['cr-park', 'cr-note', 'cr-handoff', 'cr-task']) expect((await band.find({ key: other }))?.props.variant).toBe(other === 'cr-task' ? 'primary' : undefined)
+  const form = (await band.find({ key: 'cr-form' })) as El
+  expect(((form.children ?? []) as El[]).map(c => c.props?.key)).toEqual(['cr-row-1', 'cr-row-2'])
+  expect(((((await band.find({ key: 'cr-row-1' })) as El).children ?? []) as El[]).map(c => c.props?.key)).toEqual(['cr-r-text'])
+  expect(((((await band.find({ key: 'cr-row-2' })) as El).children ?? []) as El[]).map(c => c.props?.key)).toEqual(['cr-r-when', 'cr-side'])
+  expect(keysIn(form).filter(k => k.startsWith('cr-r-'))).toEqual(['cr-r-text', 'cr-r-when'])
+  expect(keysIn((await band.find({ key: 'cr-side' })) as Drawn)).toEqual(['cr-side', 'cr-f-actions', 'cr-save', 'cr-cancel'])
+  expect((await band.find({ key: 'cr-f-when' }))?.props.placeholder).toBe('empty: no due date')
+  // The other forms keep their hint.
+  await band.press({ key: 'cr-note' })
+  expect((await band.find({ key: 'cr-f-when' }))?.props.placeholder).toBe('empty: review reminder')
+  await band.unmount()
+})
+
+test('Task then Save adds the text as the title with the due day, and says so', async ($, on) => {
+  const due = dueOf('Tue')
+  const { runs, toasts, clock } = await start($, on, { hasGtask: true, gtask: () => stored({ due }) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: TITLE, when: 'Tue' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  const ran = taskRuns(runs)
+  expect(ran.length).toBe(1)
+  expect(ran[0]!.slice(0, 4)).toEqual(['python3', GTASK, 'add', '--json'])
+  expect(ran[0]!.length).toBe(5)
+  // Argument vector, no shell: the apostrophe, the quotes and the $ arrive as typed.
+  expect(payloadOf(ran[0])).toEqual(taskPayload({ ...EMPTY_FIELDS, text: TITLE }, due))
+  expect(payloadOf(ran[0])).toEqual({ title: TITLE, due })
+  expect(toasts.at(-1)).toBe(taskText({ title: TITLE, list: 'Inbox', due }))
+  expect(toasts.at(-1)).toMatch(/^Task added to Inbox: call Maria's "CSV" \$HOME, due Tue \d{1,2} \w{3}$/)
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  // No ledger write for a task.
+  expect(writes(runs).length).toBe(0)
+  await band.press({ key: 'cr-task' })
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('')
+  expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('')
+  await band.unmount()
+})
+
+test('Task with When empty sends no due day; Enter saves too', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { hasGtask: true, gtask: () => stored() })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await band.input({ key: 'cr-f-text', text: 'call Maria' })
+  await clock.settle()
+  const ran = taskRuns(runs)
+  expect(ran.length).toBe(1)
+  expect(payloadOf(ran[0])).toEqual({ title: 'call Maria' })
+  expect(toasts.at(-1)).toMatch(/, no due date$/)
+  await band.unmount()
+})
+
+test('Task refuses an empty Text or a When it cannot read, with no run and the fields kept', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { hasGtask: true, gtask: () => stored() })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { when: 'Tue' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(toasts.at(-1)).toBe('Not saved: Text is required')
+  await fill(band, { text: 'call Maria', when: '09:00' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(toasts.at(-1)).toMatch(/^Not saved: When must be today, tomorrow, a weekday \(Tue\) or YYYY-MM-DD/)
+  await fill(band, { when: '2001-01-01' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(toasts.at(-1)).toBe('Not saved: When 2001-01-01 is in the past')
+  expect(taskRuns(runs).length).toBe(0)
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('call Maria')
+  expect((await band.find({ key: 'cr-f-when' }))?.text).toBe('2001-01-01')
+  await band.unmount()
+})
+
+test('a gtask refusal keeps the form and its text', async ($, on) => {
+  const error = 'no task list named Inbox: create it in Google Tasks; nothing added'
+  const { runs, toasts, clock } = await start($, on, { hasGtask: true, gtask: () => fail(error) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria', when: 'Tue' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(taskRuns(runs).length).toBe(1)
+  expect(toasts.at(-1)).toBe(`Not saved: ${error}`)
+  expect(await band.find({ key: 'cr-form' })).toBeDefined()
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('call Maria')
+  await band.unmount()
+})
+
+test('an insert gtask could not confirm closes the form and clears it, so Save cannot add it twice', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { hasGtask: true, gtask: () => fail(MAYBE) })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(taskRuns(runs).length).toBe(1)
+  expect(toasts.at(-1)).toBe(`Unconfirmed: ${MAYBE}`)
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  expect(await band.find({ key: 'cr-save' })).toBeUndefined()
+  await band.press({ key: 'cr-task' })
+  expect((await band.find({ key: 'cr-f-text' }))?.text).toBe('')
+  await band.unmount()
+})
+
+test('a run that is killed or cannot start is unconfirmed too', async ($, on) => {
+  const { runs, toasts, clock } = await start($, on, { hasGtask: true, gtask: () => 'reject' })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria' })
+  await band.press({ key: 'cr-save' })
+  await clock.settle()
+  expect(taskRuns(runs).length).toBe(1)
+  expect(toasts.at(-1)).toMatch(/^Unconfirmed: .*timed out.*; the task may have been added: check Inbox before adding it again$/)
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('Save twice while a task add runs makes one run', async ($, on) => {
+  let release = () => {}
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const { runs, toasts, clock } = await start($, on, {
+    hasGtask: true,
+    gtask: async () => {
+      await gate
+      return stored()
+    },
+  })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria' })
+  await band.press({ key: 'cr-save' })
+  await band.press({ key: 'cr-save' })
+  await band.input({ key: 'cr-f-text', text: 'call Maria' })
+  release()
+  await clock.settle()
+  expect(taskRuns(runs).length).toBe(1)
+  expect(toasts.filter(t => t.startsWith('Task added')).length).toBe(1)
+  await band.unmount()
+})
+
+test('gtask.py gone at the next read: the button and an open Task form go with it', async ($, on) => {
+  let there = true
+  const { clock } = await start($, on, { hasGtask: () => there, gtask: () => stored() })
+  const band = await mount($, 'desktop')
+  await band.press({ key: 'cr-task' })
+  await fill(band, { text: 'call Maria' })
+  expect(await band.find({ key: 'cr-form' })).toBeDefined()
+  there = false
+  await clock.advance(300_000)
+  await clock.settle()
+  expect(await band.find({ key: 'cr-task' })).toBeUndefined()
+  expect(await band.find({ key: 'cr-form' })).toBeUndefined()
+  expect(await band.find({ key: 'cr-note' })).toBeDefined()
+  // Back at a later read.
+  there = true
+  await clock.advance(300_000)
+  await clock.settle()
+  expect(await band.find({ key: 'cr-task' })).toBeDefined()
   await band.unmount()
 })

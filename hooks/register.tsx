@@ -10,7 +10,7 @@ import { contextMiniSvg, contextPanelSvg, MINI_W } from './context-art'
 import { backgroundFrom, fmtSpan, isWatched, runningLabel, startedBackground, stoppedBackground } from './running'
 import { capFrom, coldAtMs, DEFAULT_CAP_MS, emberLeftMs, HOUR_MS, LATE_MS, PING_MS, pingCount, shouldPing, untilChoices, untilFrom } from './warm'
 import { elapsedShare, noteReading, runOutAt } from './pace'
-import { badgeText, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshParkArgs, handoffArgs, ledgerOutcome, missingField, notePayload, parkPayload, parseWhen, statusLine, toCrView } from './cr'
+import { badgeText, CR_GTASK_REL, CR_LEDGER_REL, CR_REFRESH_MS, EMPTY_FIELDS, fmtWake, freshParkArgs, GTASK_TIMEOUT_MS, handoffArgs, ledgerOutcome, missingField, notePayload, parkPayload, parseDue, parseWhen, statusLine, taskOutcome, taskPayload, taskText, taskUnconfirmed, toCrView } from './cr'
 import { newFlights } from './flights'
 import type { Flights } from './flights'
 import { allRows, nestedFrom, sameNested, sessionsIn } from './nested'
@@ -77,12 +77,14 @@ const version = atom({ plugin: 'emberline', key: 'version' } as const, null as s
 
 /** This session's Control Room state, as the ledger's `ribbon` last answered; null hides the group. */
 const crView = atom({ plugin: 'emberline', key: 'crView' } as const, null as CrView | null)
+/** Whether Control Room's gtask.py was there at the last read, so the row offers Task. */
+const crHasTask = atom({ plugin: 'emberline', key: 'crHasTask' } as const, false)
 /**
- * The Control Room state kept outside the atoms, one per `register`: the ledger's path, set from HOME at
- * the session's start (empty while HOME is unknown), and whether a save or Unpark is running, so a second
- * press does nothing: one press, one ledger run. Lost on reload.
+ * The Control Room state kept outside the atoms, one per `register`: the ledger's and gtask.py's paths, set
+ * from HOME at the session's start (empty while HOME is unknown), and whether a save or Unpark is running,
+ * so a second press does nothing: one press, one run. Lost on reload.
  */
-type CrState = { ledger: string; isBusy: boolean }
+type CrState = { ledger: string; gtask: string; isBusy: boolean }
 
 /**
  * Asks the Control Room ledger for this session's state. Null when the ledger is not there, the run
@@ -95,13 +97,22 @@ const refreshCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
     const r = await runLedger($, cr, ['ribbon'])
     return r.exitCode === 0 ? toCrView(r.stdout) : null
   })().catch(() => null)
+  // Read with the view, so Task comes and goes with the script; it shows only in the row the view draws.
+  const hasTask = cr.gtask !== '' && (await $.fs.exists(cr.gtask).catch(() => false))
+  await update($, crHasTask, () => hasTask)
   await update($, crView, () => view)
 }
 
-/** One ledger run, by argument vector (no shell, so a payload needs no quoting). Rejects as `$.process.run` does. */
-const runLedger = async ($: EngineInterface, cr: CrState, args: string[]) =>
-  // The ledger knows the calling session only by this variable; `$.session.id()` is the transcript file's name, read on each call.
-  $.process.run(['python3', cr.ledger, ...args], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
+/**
+ * One run of a Control Room script by `python3` on the session's PATH, by argument vector (no shell, so a
+ * payload needs no quoting). Rejects as `$.process.run` does, after 30 s unless `timeoutMs` says otherwise.
+ */
+const runPython = async ($: EngineInterface, script: string, args: string[], timeoutMs?: number) =>
+  // Both scripts know the calling session only by this variable; `$.session.id()` is the transcript file's name, read on each call.
+  $.process.run(['python3', script, ...args], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() }, ...(timeoutMs ? { timeoutMs } : {}) })
+
+/** One ledger run. */
+const runLedger = ($: EngineInterface, cr: CrState, args: string[]) => runPython($, cr.ledger, args)
 
 /** Which Control Room form is open under the card; one at a time. */
 const crForm = atom({ plugin: 'emberline', key: 'crForm' } as const, null as CrForm | null)
@@ -133,6 +144,23 @@ const savedText = (form: CrForm, item: Record<string, unknown>): string => {
   const at = typeof item.wake_at === 'string' ? fmtWake(item.wake_at) : ''
   const wakes = `${item.wake_kind === 'review' ? 'review reminder' : 'wakes'} ${at}`.trimEnd()
   return form === 'park' ? `Parked ${id}: ${wakes}` : `Note ${id} saved: ${wakes}`
+}
+
+/**
+ * Adds the Task form's text as one Google Task through `gtask.py add`, no model turn and no ledger write.
+ * Stored: the form closes and clears. Refused: the form keeps everything. Unconfirmed (the script says the
+ * task may have been added, or the run was killed, failed to start or crashed): the form closes and clears
+ * too, so another press cannot add it twice; the toast says to check the list first.
+ */
+const saveTask = async ($: EngineInterface, cr: CrState, f: CrFields): Promise<void> => {
+  const due = parseDue(f.when, await $.clock.now())
+  if ('error' in due) return $.ui.toast(`Not saved: ${due.error}`)
+  const outcome = await runPython($, cr.gtask, ['add', '--json', JSON.stringify(taskPayload(f, due.due))], GTASK_TIMEOUT_MS)
+    .then(taskOutcome)
+    .catch((err: unknown) => ({ unconfirmed: taskUnconfirmed(err instanceof Error ? err.message : String(err)) }))
+  if ('error' in outcome) return $.ui.toast(`Not saved: ${outcome.error}`)
+  await closeCrForm($)
+  $.ui.toast('task' in outcome ? taskText(outcome.task) : `Unconfirmed: ${outcome.unconfirmed}`)
 }
 
 /** Opens Handoff with Folder prefilled with the session's folder, unless the fields already hold one. */
@@ -183,6 +211,8 @@ const saveCr = async ($: EngineInterface, cr: CrState): Promise<void> => {
     const f = await read($, crFields)
     const missing = missingField(form, f)
     if (missing !== null) return $.ui.toast(`Not saved: ${missing} is required`)
+    // A task's When is a due day, read by its own parser.
+    if (form === 'task') return await saveTask($, cr, f)
     const when = parseWhen(f.when, await $.clock.now())
     if ('error' in when) return $.ui.toast(`Not saved: ${when.error}`)
     // Without a time the ledger sets its review reminder, which comes up as review_due: the pane fires only a due park.
@@ -1019,7 +1049,7 @@ export const register: Register = (on, options) => {
   // The module variable resets on reload, which at worst lets one warning through mid-turn.
   let inTurn = false
   const guard: PingGuard = { isPinging: false }
-  const crState: CrState = { ledger: '', isBusy: false }
+  const crState: CrState = { ledger: '', gtask: '', isBusy: false }
   let toolSeq = 0
   // Reset on reload too: a subagent's next call or the end of its turn puts its row right.
   const flights = newFlights()
@@ -1059,6 +1089,7 @@ export const register: Register = (on, options) => {
     void noteVersion($).catch(() => null)
     const home = await $.env.get('HOME').catch(() => undefined)
     crState.ledger = home ? `${home}${CR_LEDGER_REL}` : ''
+    crState.gtask = home ? `${home}${CR_GTASK_REL}` : ''
     // Not awaited either: the ledger takes about half a second. Then every 5 minutes, as the Control Room pane reads.
     void refreshCr($, crState).catch(() => null)
     $.clock.every(CR_REFRESH_MS, () => refreshCr($, crState).catch(() => null))
@@ -1902,7 +1933,8 @@ export const register: Register = (on, options) => {
       const Input = cr && e.surface === 'desktop' && Select && 'Input' in ui ? ui.Input : null
       const formRead = Input ? await read($, crForm) : null
       // No Park form while parked: Unpark stands in its place.
-      const openForm = formRead === 'park' && cr?.parked ? null : formRead
+      const hasTask = await read($, crHasTask)
+      const openForm = (formRead === 'park' && cr?.parked) || (formRead === 'task' && !hasTask) ? null : formRead
       // Where there is a picker, the group is a row of its own under the card row, the card's width: the side
       // column is too narrow for three buttons. Label and buttons left, status and due count right; each part
       // wraps on a narrow band instead of clipping. The label is set like the card's section headers, so the
@@ -1925,6 +1957,7 @@ export const register: Register = (on, options) => {
                     : <Button key="cr-park" label="Park" {...(openForm === 'park' ? { variant: 'primary' as const } : {})} onPress={() => void update($, crForm, () => 'park')} />,
                   <Button key="cr-note" label="Note" {...(openForm === 'note' ? { variant: 'primary' as const } : {})} onPress={() => void update($, crForm, () => 'note')} />,
                   <Button key="cr-handoff" label="Handoff" {...(openForm === 'handoff' ? { variant: 'primary' as const } : {})} onPress={() => void openHandoff($)} />,
+                  ...(hasTask ? [<Button key="cr-task" label="Task" {...(openForm === 'task' ? { variant: 'primary' as const } : {})} onPress={() => void update($, crForm, () => 'task')} />] : []),
                 ]
               : null}
           </Box>
@@ -1953,7 +1986,7 @@ export const register: Register = (on, options) => {
             </Box>
           </Box>
         )
-        const reviewHint = openForm === 'handoff' ? undefined : 'empty: review reminder'
+        const whenHint = openForm === 'handoff' ? undefined : openForm === 'task' ? 'empty: no due date' : 'empty: review reminder'
         // Each row wraps, so on a narrow band its second group drops under the first instead of clipping.
         const formRow = (n: 1 | 2, groups: JSX.Element[]) => (
           <Box key={`cr-row-${n}`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={3}>{groups}</Box>
@@ -1965,9 +1998,11 @@ export const register: Register = (on, options) => {
               ? [field('who', 'Waiting on'), field('what', 'Expecting')]
               : openForm === 'note'
                 ? [field('text', 'Text'), field('close', 'Close when')]
-                : [field('text', 'Text'), field('folder', 'Folder')])}
+                : openForm === 'task'
+                  ? [field('text', 'Text')]
+                  : [field('text', 'Text'), field('folder', 'Folder')])}
             {formRow(2, [
-              field('when', 'When', reviewHint),
+              field('when', 'When', whenHint),
               <Box key="cr-side" flexDirection="row" alignItems="center" columnGap={2}>
                 {openForm === 'park' ? (
                   <Select

@@ -153,6 +153,8 @@ declare module 'claude-code' {
       version: string | null
       /** The Control Room ledger's view of this session, or null when there is no ledger or it did not answer. */
       crView: CrView | null
+      /** Whether Control Room's gtask.py was there at the last read, so the row offers Task. */
+      crHasTask: boolean
       /** The Control Room form open in the expanded view, if any. */
       crForm: CrForm | null
       /** What the Control Room forms hold. */
